@@ -1,0 +1,6 @@
+{
+  "name": "Kirana Voice Ledger",
+  "description": "Bolkar Likho, Udhar Sambhalo. Multilingual voice-first digital udhaar ledger for Indian kirana shopkeepers.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
