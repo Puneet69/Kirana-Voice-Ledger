@@ -82,14 +82,26 @@ export function splitMultiEntrySegments(romanNormalized: string, originalNormali
 export function detectIntent(roman: string): VoiceIntent {
   const t = roman.toLowerCase();
 
-  if (/\b(aaj ka|today|daily|din bhar)\b.*\b(hisab|hisaab|summary|report|total|udhaar|jama)\b|\b(hisab|summary|report)\b.*\b(aaj ka|today)\b/.test(t)) {
-    // Make sure it's not a specific customer balance like "aaj Sharma ji ko..."
-    if (!/\b(ko|se|ka|ki)\b.*\d/.test(t) && parseHindiAmount(t).amount === null) {
-      return 'daily_summary';
-    }
+  // Daily / yesterday report queries (e.g. "Aaj ki report batao", "aaj kitne udhaar diye", "Kal ka hisaab", "today's report")
+  const hasReportDateWord = /\b(aaj|today|today's|todays|daily|din bhar|kal|yesterday)\b/.test(t);
+  const hasReportNoun = /\b(hisab|hisaab|summary|report|total|udhaar|udhar|jama|kitna|kitne|diya|diye|aaya|aaye|batao|bataiye|dikhao)\b/.test(t);
+  const hasCustomerCueWithAmount = /\b(ko|se|ne)\b/.test(t) && parseHindiAmount(t).amount !== null;
+
+  if (
+    hasReportDateWord &&
+    hasReportNoun &&
+    !hasCustomerCueWithAmount &&
+    parseHindiAmount(t).amount === null &&
+    !/\b(ka hisab|ka balance|ka bailens|ka baki|ka baaki)\b/.test(t.replace(/\b(aaj|kal|today|today's|yesterday)\s+(ka|ki|ke)\s+(hisab|hisaab|report|summary)\b/g, ''))
+  ) {
+    return 'daily_summary';
   }
 
-  if (/\b(overdue|defaulter|baki kiska|baaki kiska|kiska baki|pending list|sabka baki|purana baki|list overdue)\b/.test(t)) {
+  if (
+    /\b(overdue|defaulter|baki kiska|baaki kiska|kiska baki|kiska baaki|pending list|sabka baki|purana baki|list overdue|who owes|owes me|kis kis ka|kiska udhaar|kiska udhar)\b/.test(
+      t,
+    )
+  ) {
     return 'list_overdue';
   }
 
@@ -226,6 +238,7 @@ export function runVoicePipeline(
     const hasPromiseCue = /\b(wada|promise|dega|degi|denge|dene|bhejne|karega|karegi)\b/.test(seg.roman);
     let promiseDate: string | null = null;
     let timestampIso = now.toISOString();
+    let reportDayOffset = 0;
 
     if (hasPromiseCue) {
       const promiseRef = parseISTDateReference(seg.roman, 'future', now);
@@ -235,7 +248,12 @@ export function runVoicePipeline(
     } else if (intent === 'add_credit' || intent === 'add_payment' || intent === 'daily_summary') {
       const pastRef = parseISTDateReference(seg.roman, 'past', now);
       timestampIso = pastRef.isoUtc;
+      reportDayOffset = pastRef.dayOffset;
     }
+
+    const allStoresScope = /\b(all stores|all shops|sabhi dukaan|sabhi dukan|saari dukaan|saari dukan|sabhi stores|har dukaan|sab dukaan)\b/.test(
+      seg.roman,
+    );
 
     const needsCustomer =
       intent === 'add_credit' ||
@@ -276,8 +294,11 @@ export function runVoicePipeline(
       responseTextHi = `${displayName} का बकाया हिसाब देखें।`;
       responseTextEn = `Check balance for ${displayName}.`;
     } else if (intent === 'daily_summary') {
-      responseTextHi = `आज का कुल उधार और जमा हिसाब।`;
-      responseTextEn = `Today's credit and payment summary.`;
+      responseTextHi = reportDayOffset === -1 ? `कल का कुल उधार और जमा हिसाब।` : `आज का कुल उधार और जमा हिसाब।`;
+      responseTextEn =
+        reportDayOffset === -1
+          ? `Yesterday's credit and payment summary.`
+          : `Today's credit and payment summary.`;
     } else if (intent === 'transaction_history') {
       responseTextHi = `${displayName} का पूरा लेन-देन इतिहास।`;
       responseTextEn = `Transaction history for ${displayName}.`;
@@ -301,6 +322,8 @@ export function runVoicePipeline(
       description,
       timestampIso,
       promiseDate,
+      reportDayOffset,
+      allStoresScope,
       responseTextHi,
       responseTextEn,
       warnings,

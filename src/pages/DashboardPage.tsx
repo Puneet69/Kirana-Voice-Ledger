@@ -28,9 +28,12 @@ import { formatINR } from '../utils/currency';
 import { formatISTDateTime } from '../utils/istTime';
 import { VoiceCapturePanel } from '../components/VoiceCapturePanel';
 import { VoiceConfirmationQueue } from '../components/VoiceConfirmationQueue';
+import type { StoreAggregateSummary } from '../services/firebaseLedgerService';
 
 interface DashboardPageProps {
   language: LanguageCode;
+  storeName?: string;
+  allStoresSummaries?: StoreAggregateSummary[];
   customers: Customer[];
   transactions: Transaction[];
   metrics: DashboardMetrics;
@@ -79,6 +82,8 @@ interface DashboardPageProps {
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   language,
+  storeName,
+  allStoresSummaries,
   customers,
   transactions,
   metrics,
@@ -211,6 +216,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             dashboardMetrics={metrics}
             language={language}
             ttsEnabled={ttsEnabled}
+            storeName={storeName}
+            allStoresSummaries={allStoresSummaries}
             onConfirmTransaction={onConfirmVoiceTx}
             onCreateCustomerAndBind={onCreateCustomerAndBind}
             onUpdateItem={onUpdateVoiceItem}

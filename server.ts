@@ -3,7 +3,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, Modality, Type, type LiveServerMessage } from '@google/genai';
+import { WebSocketServer } from 'ws';
 import { z } from 'zod';
 
 dotenv.config();
@@ -134,6 +135,67 @@ async function createServer() {
   });
 
   const httpServer = http.createServer(app);
+
+  const wss = new WebSocketServer({ server: httpServer, path: '/live' });
+  wss.on('connection', async (clientWs) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      clientWs.send(JSON.stringify({ error: 'Gemini API key not configured. Set GEMINI_API_KEY in Secrets.' }));
+      clientWs.close();
+      return;
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const session = await ai.live.connect({
+        model: 'gemini-3.8-live',
+        callbacks: {
+          onmessage: (message: LiveServerMessage) => {
+            const audio = message.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
+            if (audio) clientWs.send(JSON.stringify({ audio }));
+            if (message.serverContent?.interrupted) {
+              clientWs.send(JSON.stringify({ interrupted: true }));
+            }
+          },
+        },
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Zephyr' } },
+          },
+          systemInstruction: 'You are a helpful real-time AI assistant for Indian kirana shopkeepers named Kirana Live AI. Converse naturally and helpfully in English or Hindi/Hinglish regarding ledger entries, payments, and store operations.',
+        },
+      });
+
+      clientWs.on('message', (data) => {
+        try {
+          const parsed = JSON.parse(data.toString());
+          if (parsed.audio) {
+            session.sendRealtimeInput({
+              audio: { data: parsed.audio, mimeType: 'audio/pcm;rate=16000' },
+            });
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      clientWs.on('close', () => {
+        void session.close();
+      });
+    } catch (err) {
+      clientWs.send(
+        JSON.stringify({
+          error: err instanceof Error ? err.message : 'Live session initialization failed.',
+        }),
+      );
+      clientWs.close();
+    }
+  });
 
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');

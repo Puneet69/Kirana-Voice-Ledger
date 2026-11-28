@@ -1,9 +1,18 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import App from '../App';
+import App, { KiranaLedgerApp } from '../App';
 
 describe('Kirana Voice Ledger Integration (RTL + Mocked Speech API)', () => {
+  it('renders role-based AuthPage when unauthenticated', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /Shopkeeper|दुकानदार/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /Customer|ग्राहक/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /Admin|एडमिन/i })).toBeInTheDocument();
+    });
+  });
+
   it('renders dashboard with seeded customers, supports mocked voice entry confirmation, and navigates tabs', async () => {
     const user = userEvent.setup();
 
@@ -51,7 +60,7 @@ describe('Kirana Voice Ledger Integration (RTL + Mocked Speech API)', () => {
       },
     });
 
-    render(<App />);
+    render(<KiranaLedgerApp />);
 
     // Wait for lazy DashboardPage & 96px mic button
     const micBtn = await screen.findByRole('button', {
@@ -110,13 +119,17 @@ describe('Kirana Voice Ledger Integration (RTL + Mocked Speech API)', () => {
     const langBtn = screen.getByRole('button', { name: /Switch language/i });
     await user.click(langBtn);
     await waitFor(() => {
+      expect(screen.getByText('किराना वॉइस लेजर')).toBeInTheDocument();
+    });
+    await user.click(langBtn);
+    await waitFor(() => {
       expect(screen.getByText('Kirana Voice Ledger')).toBeInTheDocument();
     });
   });
 
   it('requires extra confirmation for ₹50,000+ entries via permanent text fallback', async () => {
     const user = userEvent.setup();
-    render(<App />);
+    render(<KiranaLedgerApp />);
 
     const input = await screen.findByPlaceholderText(/शर्मा जी को 500|Sharma ji ko 500/i);
     await user.type(input, 'Verma ji ko 55000 udhaar');
@@ -134,3 +147,4 @@ describe('Kirana Voice Ledger Integration (RTL + Mocked Speech API)', () => {
     expect(confirmBtn).toBeEnabled();
   });
 });
+

@@ -4,7 +4,10 @@ import {
   ArrowDownLeft,
   ArrowLeft,
   ArrowUpRight,
+  Check,
+  Copy,
   Edit2,
+  KeyRound,
   MessageCircle,
   Plus,
   RotateCcw,
@@ -14,7 +17,14 @@ import {
 } from 'lucide-react';
 import { getUIStrings } from '../config/languages';
 import { computeCustomerMetrics } from '../services/ledgerEngine';
-import type { Customer, CustomerMetrics, LanguageCode, Transaction, TransactionType } from '../types/ledger';
+import type {
+  Customer,
+  CustomerInvite,
+  CustomerMetrics,
+  LanguageCode,
+  Transaction,
+  TransactionType,
+} from '../types/ledger';
 import { formatINR } from '../utils/currency';
 import { formatISTDate, formatISTDateTime } from '../utils/istTime';
 
@@ -34,6 +44,7 @@ interface CustomersPageProps {
     balance: number,
     txCount: number,
   ) => { action: string; message: string };
+  onGenerateCustomerInvite?: (customer: Customer) => Promise<CustomerInvite>;
 }
 
 export const CustomersPage: React.FC<CustomersPageProps> = ({
@@ -48,6 +59,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   onOpenWhatsApp,
   onReverseTransaction,
   onArchiveOrDeleteCustomer,
+  onGenerateCustomerInvite,
 }) => {
   const ui = getUIStrings(language);
   const [search, setSearch] = useState('');
@@ -56,6 +68,8 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   const [reverseTargetId, setReverseTargetId] = useState<string | null>(null);
   const [reverseReason, setReverseReason] = useState('');
   const [actionBanner, setActionBanner] = useState<string | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   const allMetrics = useMemo(
     () => customers.map((c) => computeCustomerMetrics(c, transactions)),
@@ -253,6 +267,97 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
               {ui.sendReminder}
             </button>
           </div>
+
+          {/* Customer Read-Only Portal Invite Code */}
+          {onGenerateCustomerInvite && (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <p className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+                  {language === 'en' ? 'Customer Read-Only App Access' : 'ग्राहक के देखने के लिए कोड'}
+                </p>
+                {customer.linkedUserId ? (
+                  <p className="text-xs text-emerald-700 font-semibold">
+                    {language === 'en'
+                      ? 'Linked with customer account (DPDP consent accepted).'
+                      : 'ग्राहक का खाता जुड़ा हुआ है (सहमति प्राप्त)।'}
+                  </p>
+                ) : customer.inviteCode ? (
+                  <p className="text-xs text-slate-600">
+                    {language === 'en' ? 'Invite Code:' : 'आमंत्रण कोड:'}{' '}
+                    <span className="font-mono-num font-bold text-teal-900">{customer.inviteCode}</span>
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    {language === 'en'
+                      ? 'Generate a one-time invite code so this customer can view their khata read-only.'
+                      : 'एक कोड बनाएँ ताकि यह ग्राहक केवल अपना खाता देख सके।'}
+                  </p>
+                )}
+              </div>
+
+              {!customer.linkedUserId && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {customer.inviteCode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (navigator.clipboard && customer.inviteCode) {
+                          void navigator.clipboard.writeText(customer.inviteCode);
+                          setCopiedCode(customer.inviteCode);
+                          window.setTimeout(() => setCopiedCode(null), 2000);
+                        }
+                      }}
+                      className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 inline-flex items-center gap-1"
+                    >
+                      {copiedCode === customer.inviteCode ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      {copiedCode === customer.inviteCode
+                        ? language === 'en'
+                          ? 'Copied'
+                          : 'कॉपी हुआ'
+                        : language === 'en'
+                          ? 'Copy Code'
+                          : 'कॉपी करें'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={inviteBusy}
+                    onClick={async () => {
+                      setInviteBusy(true);
+                      try {
+                        const inv = await onGenerateCustomerInvite(customer);
+                        setActionBanner(
+                          language === 'en'
+                            ? `Invite code generated: ${inv.code}`
+                            : `नया आमंत्रण कोड तैयार: ${inv.code}`,
+                        );
+                      } catch (err) {
+                        setActionBanner(
+                          err instanceof Error ? err.message : 'Failed to generate invite code.',
+                        );
+                      } finally {
+                        setInviteBusy(false);
+                      }
+                    }}
+                    className="min-h-[40px] px-3 rounded-xl bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    {customer.inviteCode
+                      ? language === 'en'
+                        ? 'New Code'
+                        : 'नया कोड'
+                      : language === 'en'
+                        ? 'Generate Invite'
+                        : 'कोड बनाएँ'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Immutable Ledger History */}

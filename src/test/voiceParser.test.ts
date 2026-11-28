@@ -340,4 +340,30 @@ describe('Voice NLP Pipeline — 28 Golden Phrase Tests', () => {
     expect(out.lowConfidence).toBe(true);
     expect(out.items[0].warnings.length).toBeGreaterThan(0);
   });
+
+  it('parses multilingual daily, yesterday, overdue, and all-stores voice report queries', () => {
+    const q1 = runVoicePipeline('Aaj ki report batao', TEST_CUSTOMERS, { now: FIXED_NOW }).items[0];
+    expect(q1.intent).toBe('daily_summary');
+    expect(q1.reportDayOffset).toBe(0);
+
+    const q2 = runVoicePipeline('aaj kitne udhaar diye', TEST_CUSTOMERS, { now: FIXED_NOW }).items[0];
+    expect(q2.intent).toBe('daily_summary');
+    expect(q2.reportDayOffset).toBe(0);
+
+    const q3 = runVoicePipeline('Kal ka hisaab', TEST_CUSTOMERS, { now: FIXED_NOW }).items[0];
+    expect(q3.intent).toBe('daily_summary');
+    expect(q3.reportDayOffset).toBe(-1);
+
+    const q4 = runVoicePipeline("today's report", TEST_CUSTOMERS, { now: FIXED_NOW }).items[0];
+    expect(q4.intent).toBe('daily_summary');
+
+    const q5 = runVoicePipeline('who owes me money', TEST_CUSTOMERS, { now: FIXED_NOW }).items[0];
+    expect(q5.intent).toBe('list_overdue');
+
+    const q6 = runVoicePipeline('all stores aaj ki report batao', TEST_CUSTOMERS, { now: FIXED_NOW })
+      .items[0];
+    expect(q6.intent).toBe('daily_summary');
+    expect(q6.allStoresScope).toBe(true);
+  });
 });
+

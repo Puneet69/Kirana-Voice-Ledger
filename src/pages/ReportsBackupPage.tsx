@@ -18,12 +18,15 @@ import { buildSafeCsv } from '../utils/csv';
 import { formatINR } from '../utils/currency';
 import { formatISTDate } from '../utils/istTime';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import type { StoreAggregateSummary } from '../services/firebaseLedgerService';
 
 interface ReportsBackupPageProps {
   language: LanguageCode;
   settings: AppSettings;
   customers: Customer[];
   transactions: Transaction[];
+  allStoresSummaries?: StoreAggregateSummary[];
+  onRefreshAllStores?: () => Promise<unknown>;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onExportBackupJson: () => string;
   onRestoreBackupJson: (jsonText: string) => { ok: boolean; error?: string; count?: number };
@@ -50,6 +53,8 @@ export const ReportsBackupPage: React.FC<ReportsBackupPageProps> = ({
   settings,
   customers,
   transactions,
+  allStoresSummaries = [],
+  onRefreshAllStores,
   onUpdateSettings,
   onExportBackupJson,
   onRestoreBackupJson,
@@ -267,6 +272,46 @@ export const ReportsBackupPage: React.FC<ReportsBackupPageProps> = ({
           </button>
         </div>
       </section>
+
+      {/* Optional Multi-Store Combined Report */}
+      {allStoresSummaries.length > 1 && (
+        <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">
+                {language === 'en' ? 'All My Stores Combined Summary' : 'सभी दुकानों का संयुक्त हिसाब'}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {language === 'en'
+                  ? `Combined total across ${allStoresSummaries.length} active stores`
+                  : `${allStoresSummaries.length} दुकानों का कुल बकाया`}
+              </p>
+            </div>
+            {onRefreshAllStores && (
+              <button
+                type="button"
+                onClick={() => void onRefreshAllStores()}
+                className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+              >
+                {language === 'en' ? 'Refresh' : 'ताज़ा करें'}
+              </button>
+            )}
+          </div>
+          <p className="text-2xl font-extrabold font-mono-num text-teal-900">
+            {formatINR(allStoresSummaries.reduce((acc, s) => acc + s.totalOutstanding, 0))}
+          </p>
+          <ul className="divide-y divide-slate-100 text-sm">
+            {allStoresSummaries.map((s) => (
+              <li key={s.store.id} className="py-2 flex items-center justify-between gap-3">
+                <span className="font-semibold text-slate-800">{s.store.name}</span>
+                <span className="font-bold font-mono-num text-amber-800">
+                  {formatINR(s.totalOutstanding)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Backup, Restore & Reset */}
       <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">

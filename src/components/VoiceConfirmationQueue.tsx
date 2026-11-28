@@ -23,7 +23,8 @@ import type {
   TransactionType,
 } from '../types/ledger';
 import { formatINR } from '../utils/currency';
-import { formatISTDate } from '../utils/istTime';
+import { formatISTDate, getISTCalendarDayKey, istDayKeyWithOffset } from '../utils/istTime';
+import type { StoreAggregateSummary } from '../services/firebaseLedgerService';
 
 interface VoiceConfirmationQueueProps {
   queue: ParsedVoiceItem[];
@@ -32,6 +33,8 @@ interface VoiceConfirmationQueueProps {
   dashboardMetrics: DashboardMetrics;
   language: LanguageCode;
   ttsEnabled: boolean;
+  storeName?: string;
+  allStoresSummaries?: StoreAggregateSummary[];
   onConfirmTransaction: (input: {
     customerId: string;
     type: TransactionType;
@@ -64,6 +67,8 @@ export const VoiceConfirmationQueue: React.FC<VoiceConfirmationQueueProps> = ({
   dashboardMetrics,
   language,
   ttsEnabled,
+  storeName,
+  allStoresSummaries,
   onConfirmTransaction,
   onCreateCustomerAndBind,
   onUpdateItem,
@@ -93,6 +98,52 @@ export const VoiceConfirmationQueue: React.FC<VoiceConfirmationQueueProps> = ({
   const [newCustPhone, setNewCustPhone] = useState('');
   const [newCustLimit, setNewCustLimit] = useState('5000');
 
+  const computeSpokenPromptForItem = (item: ParsedVoiceItem): string => {
+    const useAllStores = Boolean(item.allStoresScope && allStoresSummaries && allStoresSummaries.length > 0);
+    if (item.intent === 'daily_summary') {
+      const offset = item.reportDayOffset ?? 0;
+      const targetDayKey = istDayKeyWithOffset(offset);
+      const sourceTxs = useAllStores
+        ? allStoresSummaries!.flatMap((s) => s.transactions)
+        : transactions;
+      let creditSum = 0;
+      let paymentSum = 0;
+      for (const tx of sourceTxs) {
+        if (tx.status !== 'active' || tx.isReversal) continue;
+        if (getISTCalendarDayKey(new Date(tx.timestamp)) === targetDayKey) {
+          if (tx.type === 'credit') creditSum += tx.amount;
+          else paymentSum += tx.amount;
+        }
+      }
+      const outstandingSum = useAllStores
+        ? allStoresSummaries!.reduce((acc, s) => acc + s.totalOutstanding, 0)
+        : dashboardMetrics.totalOutstanding;
+      const scopeLabelHi = useAllStores ? 'सभी दुकानों का ' : storeName ? `${storeName} का ` : '';
+      const scopeLabelEn = useAllStores ? 'across all stores' : storeName ? `for ${storeName}` : '';
+      const dayHi = offset === -1 ? 'कल' : 'आज';
+      const dayEn = offset === -1 ? 'Yesterday' : 'Today';
+      return language === 'en'
+        ? `${dayEn} ${scopeLabelEn}: ${formatINR(creditSum)} udhaar given, ${formatINR(paymentSum)} jama received. Total outstanding is ${formatINR(outstandingSum)}.`
+        : `${scopeLabelHi}${dayHi} ${formatINR(creditSum)} उधार दिया गया और ${formatINR(paymentSum)} जमा प्राप्त हुआ। कुल बकाया ${formatINR(outstandingSum)} है।`;
+    }
+    if (item.intent === 'list_overdue') {
+      const topNames = dashboardMetrics.topOverdue
+        .slice(0, 3)
+        .map((m) => `${m.customer.name} (${formatINR(m.balance)})`)
+        .join(', ');
+      return language === 'en'
+        ? `${dashboardMetrics.overdueCount} overdue customers. Total outstanding ${formatINR(dashboardMetrics.totalOutstanding)}. ${topNames ? `Top: ${topNames}` : ''}`
+        : `${dashboardMetrics.overdueCount} ग्राहकों का बकाया पुराना है। कुल लेना है ${formatINR(dashboardMetrics.totalOutstanding)}। ${topNames ? `मुख्य ग्राहक: ${topNames}` : ''}`;
+    }
+    if (item.intent === 'check_balance' && item.match.bestMatch) {
+      const bal = computeCustomerBalance(item.match.bestMatch.id, transactions);
+      return language === 'en'
+        ? `${item.match.bestMatch.name} balance is ${formatINR(Math.abs(bal))} ${bal >= 0 ? 'due' : 'advance'}.`
+        : `${item.match.bestMatch.name} का बकाया ${formatINR(Math.abs(bal))} है।`;
+    }
+    return language === 'en' ? item.responseTextEn : item.responseTextHi;
+  };
+
   useEffect(() => {
     if (!current) return;
     setIsEditing(false);
@@ -109,7 +160,7 @@ export const VoiceConfirmationQueue: React.FC<VoiceConfirmationQueueProps> = ({
     setNewCustName(current.customerQuery || '');
     setNewCustPhone('');
 
-    const spokenPrompt = language === 'en' ? current.responseTextEn : current.responseTextHi;
+    const spokenPrompt = computeSpokenPromptForItem(current);
     if (ttsEnabled) {
       const res = speakText(spokenPrompt, language);
       setTtsFallbackText(res.spoken ? null : spokenPrompt);
@@ -210,7 +261,7 @@ export const VoiceConfirmationQueue: React.FC<VoiceConfirmationQueueProps> = ({
             type="button"
             aria-label="Read aloud"
             onClick={() => {
-              const txt = language === 'en' ? current.responseTextEn : current.responseTextHi;
+              const txt = computeSpokenPromptForItem(current);
               const res = speakText(txt, language);
               if (!res.spoken) setTtsFallbackText(txt);
             }}
@@ -237,34 +288,70 @@ export const VoiceConfirmationQueue: React.FC<VoiceConfirmationQueueProps> = ({
       )}
 
       {/* Query Intents (Non-mutating) */}
-      {current.intent === 'daily_summary' && (
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
-          <h3 className="font-bold text-slate-900">
-            {language === 'en' ? "Today's Summary (IST)" : 'आज का हिसाब'}
-          </h3>
-          <div className="grid grid-cols-2 gap-3 text-sm">
-            <div>
-              <span className="text-slate-500 block text-xs">{ui.todayUdhaar}</span>
-              <span className="font-bold text-amber-800 font-mono-num">
-                {formatINR(dashboardMetrics.todayCredit)}
-              </span>
+      {current.intent === 'daily_summary' && (() => {
+        const offset = current.reportDayOffset ?? 0;
+        const targetDayKey = istDayKeyWithOffset(offset);
+        const useAllStores = Boolean(
+          current.allStoresScope && allStoresSummaries && allStoresSummaries.length > 0,
+        );
+        const sourceTxs = useAllStores
+          ? allStoresSummaries!.flatMap((s) => s.transactions)
+          : transactions;
+        let reportCredit = 0;
+        let reportPayment = 0;
+        for (const tx of sourceTxs) {
+          if (tx.status !== 'active' || tx.isReversal) continue;
+          if (getISTCalendarDayKey(new Date(tx.timestamp)) === targetDayKey) {
+            if (tx.type === 'credit') reportCredit += tx.amount;
+            else reportPayment += tx.amount;
+          }
+        }
+        return (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
+            <h3 className="font-bold text-slate-900">
+              {offset === -1
+                ? language === 'en'
+                  ? "Yesterday's Summary (IST)"
+                  : 'कल का हिसाब'
+                : language === 'en'
+                  ? "Today's Summary (IST)"
+                  : 'आज का हिसाब'}
+              {useAllStores
+                ? language === 'en'
+                  ? ' · All Stores'
+                  : ' · सभी दुकानें'
+                : storeName
+                  ? ` · ${storeName}`
+                  : ''}
+            </h3>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <span className="text-slate-500 block text-xs">
+                  {offset === -1 ? (language === 'en' ? 'Udhaar Given' : 'कल का उधार') : ui.todayUdhaar}
+                </span>
+                <span className="font-bold text-amber-800 font-mono-num">
+                  {formatINR(reportCredit)}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 block text-xs">
+                  {offset === -1 ? (language === 'en' ? 'Jama Received' : 'कल की जमा') : ui.todayJama}
+                </span>
+                <span className="font-bold text-emerald-700 font-mono-num">
+                  {formatINR(reportPayment)}
+                </span>
+              </div>
             </div>
-            <div>
-              <span className="text-slate-500 block text-xs">{ui.todayJama}</span>
-              <span className="font-bold text-emerald-700 font-mono-num">
-                {formatINR(dashboardMetrics.todayPayment)}
-              </span>
-            </div>
+            <button
+              type="button"
+              onClick={() => onDismissItem(current.id)}
+              className="mt-2 min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+            >
+              {language === 'en' ? 'Done' : 'ठीक है'}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => onDismissItem(current.id)}
-            className="mt-2 min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
-          >
-            {language === 'en' ? 'Done' : 'ठीक है'}
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       {current.intent === 'list_overdue' && (
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
@@ -272,6 +359,16 @@ export const VoiceConfirmationQueue: React.FC<VoiceConfirmationQueueProps> = ({
             {dashboardMetrics.overdueCount}{' '}
             {language === 'en' ? 'overdue customers found.' : 'ग्राहकों का बकाया 30 दिन से ज़्यादा पुराना है।'}
           </p>
+          {dashboardMetrics.topOverdue.length > 0 && (
+            <ul className="space-y-1 text-xs text-slate-700">
+              {dashboardMetrics.topOverdue.slice(0, 3).map((m) => (
+                <li key={m.customer.id} className="flex justify-between">
+                  <span>{m.customer.name}</span>
+                  <span className="font-mono-num font-bold text-amber-800">{formatINR(m.balance)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="flex gap-2">
             <button
               type="button"

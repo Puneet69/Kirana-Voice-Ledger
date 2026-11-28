@@ -6,13 +6,66 @@ export type PaymentMode = 'cash' | 'upi' | 'other';
 export type TransactionType = 'credit' | 'payment';
 export type TransactionStatus = 'active' | 'reversed';
 
+export type UserRole = 'admin' | 'shopkeeper' | 'customer';
+export type AccountStatus = 'active' | 'pending' | 'suspended';
+
 export const LanguageCodeSchema = z.enum(['hi', 'en', 'mr', 'gu', 'ta']);
 export const PaymentModeSchema = z.enum(['cash', 'upi', 'other']);
 export const TransactionTypeSchema = z.enum(['credit', 'payment']);
 export const TransactionStatusSchema = z.enum(['active', 'reversed']);
+export const UserRoleSchema = z.enum(['admin', 'shopkeeper', 'customer']);
+export const AccountStatusSchema = z.enum(['active', 'pending', 'suspended']);
+
+export const UserProfileSchema = z.object({
+  uid: z.string().min(1).max(128),
+  email: z.string().email().max(200),
+  displayName: z.string().min(1).max(120),
+  role: UserRoleSchema,
+  status: AccountStatusSchema,
+  phone: z.string().max(20).default(''),
+  approvedBy: z.string().max(128).nullable().default(null),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+
+export type UserProfile = z.infer<typeof UserProfileSchema>;
+
+export interface AdminAuditLog {
+  id: string;
+  action:
+    | 'register_shopkeeper'
+    | 'approve_shopkeeper'
+    | 'suspend_shopkeeper'
+    | 'reactivate_shopkeeper'
+    | 'password_reset_sent';
+  targetUid: string;
+  targetEmail: string;
+  actorUid: string;
+  actorEmail: string;
+  details: string;
+  createdAt: string;
+}
+
+export const StoreSchema = z.object({
+  id: z.string().min(1).max(128),
+  storeId: z.string().min(1).max(128),
+  ownerId: z.string().min(1).max(128),
+  name: z.string().min(1).max(100),
+  address: z.string().max(240).default(''),
+  phone: z.string().max(20).default(''),
+  defaultLanguage: LanguageCodeSchema.default('hi'),
+  archived: z.boolean().default(false),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+
+export type Store = z.infer<typeof StoreSchema>;
 
 export const CustomerSchema = z.object({
   id: z.string().min(1),
+  storeId: z.string().optional(),
+  ownerId: z.string().optional(),
+  storeName: z.string().max(100).optional(),
   name: z.string().min(1).max(120),
   phone: z.string().max(20).default(''),
   aliases: z.array(z.string()).default([]),
@@ -20,6 +73,13 @@ export const CustomerSchema = z.object({
   preferredLanguage: LanguageCodeSchema.default('hi'),
   archived: z.boolean().default(false),
   lastReminderAt: z.string().nullable().default(null),
+  linkedUserId: z.string().nullable().optional(),
+  inviteCode: z.string().nullable().optional(),
+  consentAccepted: z.boolean().optional(),
+  consentAt: z.string().nullable().optional(),
+  cachedBalance: z.number().optional(),
+  cachedTotalCredit: z.number().nonnegative().optional(),
+  cachedTotalPayment: z.number().nonnegative().optional(),
   createdAt: z.string().min(1),
 });
 
@@ -27,7 +87,10 @@ export type Customer = z.infer<typeof CustomerSchema>;
 
 export const TransactionSchema = z.object({
   id: z.string().min(1),
+  storeId: z.string().optional(),
+  ownerId: z.string().optional(),
   customerId: z.string().min(1),
+  linkedCustomerUid: z.string().nullable().optional(),
   type: TransactionTypeSchema,
   amount: z.number().positive(),
   timestamp: z.string().min(1), // ISO UTC
@@ -43,8 +106,33 @@ export const TransactionSchema = z.object({
 
 export type Transaction = z.infer<typeof TransactionSchema>;
 
+export interface CustomerInvite {
+  code: string;
+  storeId: string;
+  storeName: string;
+  customerId: string;
+  customerName: string;
+  ownerId: string;
+  phone: string;
+  status: 'open' | 'redeemed' | 'revoked';
+  redeemedBy: string | null;
+  consentAccepted: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomerStoreLink {
+  id: string;
+  userId: string;
+  storeId: string;
+  storeName: string;
+  customerId: string;
+  inviteCode: string;
+  createdAt: string;
+}
+
 export const AppSettingsSchema = z.object({
-  language: LanguageCodeSchema.default('hi'),
+  language: LanguageCodeSchema.default('en'),
   micMode: z.enum(['tap', 'hold']).default('tap'),
   enableLlmFallback: z.boolean().default(false),
   ttsEnabled: z.boolean().default(true),
@@ -100,6 +188,8 @@ export interface ParsedVoiceItem {
   description: string;
   timestampIso: string; // ISO UTC
   promiseDate: string | null; // YYYY-MM-DD IST
+  reportDayOffset?: number; // 0 for today, -1 for yesterday (kal)
+  allStoresScope?: boolean; // true if user explicitly asked for all stores / sabhi dukaan
   responseTextHi: string;
   responseTextEn: string;
   warnings: string[];
