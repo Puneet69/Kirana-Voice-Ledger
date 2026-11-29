@@ -365,5 +365,18 @@ describe('Voice NLP Pipeline — 28 Golden Phrase Tests', () => {
     expect(q6.intent).toBe('daily_summary');
     expect(q6.allStoresScope).toBe(true);
   });
+
+  it('strips BiDi/zero-width control characters and enforces 1000-char transcript length cap', () => {
+    const poisoned = 'Sharma\u200B ji \u202Eko 500\u0007 udhaar likho';
+    const out = runVoicePipeline(poisoned, TEST_CUSTOMERS, { now: FIXED_NOW });
+    expect(out.normalizedTranscript).not.toMatch(/[\u200B\u202E\u0007]/);
+    expect(out.items[0].intent).toBe('add_credit');
+    expect(out.items[0].match.bestMatch?.id).toBe('c-sharma');
+    expect(out.items[0].amount).toBe(500);
+
+    const longInput = 'Sharma ji ko 500 udhaar '.repeat(80);
+    const capped = runVoicePipeline(longInput, TEST_CUSTOMERS, { now: FIXED_NOW });
+    expect(capped.normalizedTranscript.length).toBeLessThanOrEqual(1000);
+  });
 });
 

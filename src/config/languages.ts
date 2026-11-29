@@ -137,7 +137,7 @@ const HI_STRINGS: UIStrings = {
   speechPrivacyNotice:
     'ब्राउज़र वॉइस पहचान (Web Speech API) के लिए Chrome/Android और HTTPS ज़रूरी है; यह ऑडियो प्रोसेसिंग के लिए बाहरी सर्वर उपयोग कर सकती है और ऑफलाइन काम नहीं करती। नीचे टाइप करने का विकल्प हमेशा काम करता है।',
   dpdpNotice:
-    'ग्राहक के फोन नंबर और रिमाइंडर भेजने के लिए ग्राहक की सहमति ज़रूरी है (DPDP Act, 2023)। सभी खाता डेटा आपके फोन में ही सुरक्षित रहता है।',
+    'ग्राहक के फोन नंबर जोड़ने, क्लाउड खाते से लिंक करने और रिमाइंडर भेजने से पहले ग्राहक की सहमति ज़रूरी है (DPDP Act, 2023)। आपका डेटा एन्क्रिप्टेड Firebase क्लाउड और आपके डिवाइस में सुरक्षित रहता है; ग्राहक कभी भी सहमति वापस ले सकते हैं या खाता मिटा सकते हैं।',
 };
 
 const EN_STRINGS: UIStrings = {
@@ -182,7 +182,7 @@ const EN_STRINGS: UIStrings = {
   speechPrivacyNotice:
     'Browser speech recognition (Web Speech API) works best on Chrome/Android over HTTPS, may send audio to external browser servers, and can fail offline. iOS/Firefox support is limited. Permanent text entry below always works offline.',
   dpdpNotice:
-    'Ensure customer consent before storing phone numbers or sending WhatsApp payment reminders (DPDP Act, 2023). All ledger records remain on this device.',
+    'Obtain customer consent before storing phone numbers, linking customer accounts, or sending WhatsApp reminders (DPDP Act, 2023). Ledger data syncs over HTTPS to isolated cloud storage with local offline caching; customers may unlink or erase their account anytime.',
 };
 
 const REGIONAL_OVERRIDES: Partial<Record<LanguageCode, Partial<UIStrings>>> = {

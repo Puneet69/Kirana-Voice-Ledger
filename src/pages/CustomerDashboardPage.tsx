@@ -1,17 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   Link2,
   Lock,
   LogOut,
+  ShieldCheck,
   Store as StoreIcon,
+  Trash2,
+  Unlink,
 } from 'lucide-react';
 import { getUIStrings } from '../config/languages';
 import {
+  deleteCustomerAccountData,
   redeemCustomerInvite,
   subscribeCustomerLinkedStores,
   subscribeLinkedCustomerRecordAndTxs,
+  unlinkCustomerStore,
 } from '../services/firebaseLedgerService';
 import type {
   Customer,
@@ -69,6 +75,7 @@ export const CustomerDashboardPage: React.FC<CustomerDashboardPageProps> = ({
 
   const [inviteCode, setInviteCode] = useState('');
   const [consentAccepted, setConsentAccepted] = useState(false);
+  const [confirmAccountDelete, setConfirmAccountDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -273,25 +280,56 @@ export const CustomerDashboardPage: React.FC<CustomerDashboardPageProps> = ({
                       </div>
                     </div>
 
-                    <div className="text-right">
-                      <span
-                        className={`text-xl font-extrabold font-mono-num block ${
-                          balance > 0
-                            ? 'text-amber-800'
+                    <div className="flex flex-col items-end gap-1.5">
+                      <div className="text-right">
+                        <span
+                          className={`text-xl font-extrabold font-mono-num block ${
+                            balance > 0
+                              ? 'text-amber-800'
+                              : balance < 0
+                                ? 'text-emerald-700'
+                                : 'text-slate-700'
+                          }`}
+                        >
+                          {formatINR(Math.abs(balance))}
+                        </span>
+                        <span className="text-xs font-semibold text-slate-500">
+                          {balance > 0
+                            ? ui.udhaarLabel
                             : balance < 0
-                              ? 'text-emerald-700'
-                              : 'text-slate-700'
-                        }`}
+                              ? ui.advanceLabel
+                              : ui.settledLabel}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          setFeedback(null);
+                          try {
+                            await unlinkCustomerStore(profile.uid, link);
+                            setLinks((prev) => prev.filter((l) => l.id !== link.id));
+                            setFeedback({
+                              type: 'ok',
+                              text: isEn
+                                ? `Unlinked from ${link.storeName}. Consent withdrawn under DPDP Act 2023.`
+                                : `${link.storeName} से खाता हटाया गया।`,
+                            });
+                          } catch (err) {
+                            setFeedback({
+                              type: 'err',
+                              text: err instanceof Error ? err.message : 'Could not unlink store.',
+                            });
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 inline-flex items-center gap-1 hover:bg-slate-50 disabled:opacity-50"
                       >
-                        {formatINR(Math.abs(balance))}
-                      </span>
-                      <span className="text-xs font-semibold text-slate-500">
-                        {balance > 0
-                          ? ui.udhaarLabel
-                          : balance < 0
-                            ? ui.advanceLabel
-                            : ui.settledLabel}
-                      </span>
+                        <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
+                        {isEn ? 'Unlink Store' : 'दुकान हटाएँ'}
+                      </button>
                     </div>
                   </div>
 
@@ -404,6 +442,81 @@ export const CustomerDashboardPage: React.FC<CustomerDashboardPageProps> = ({
               {isEn ? 'Link Store' : 'दुकान जोड़ें'}
             </button>
           </form>
+        </section>
+
+        {/* DPDP Act 2023 Privacy & Erasure Rights */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-extrabold text-slate-900 inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-teal-700" aria-hidden="true" />
+                {isEn ? 'Privacy & Data Erasure (DPDP Act 2023)' : 'गोपनीयता और डेटा हटाने के अधिकार'}
+              </h2>
+              <p className="text-xs text-slate-600 mt-1">
+                {ui.dpdpNotice}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirmAccountDelete((v) => !v)}
+              className="min-h-[40px] px-3.5 rounded-xl border border-rose-200 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-rose-50 disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              {isEn ? 'Delete My Account' : 'अपना खाता हटाएँ'}
+            </button>
+          </div>
+
+          {confirmAccountDelete && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 space-y-3">
+              <div className="flex items-start gap-2 text-xs text-rose-950 font-medium">
+                <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  {isEn
+                    ? 'This withdraws consent, unlinks all kirana stores, deletes your profile, and clears cached data from this device. Your shopkeeper retains statutory ledger records.'
+                    : 'इससे सभी जुड़ी दुकानें हट जाएँगी, आपका प्रोफ़ाइल मिट जाएगा और इस डिवाइस से डेटा साफ़ हो जाएगा।'}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setFeedback(null);
+                    try {
+                      const res = await deleteCustomerAccountData(profile.uid, links);
+                      if (!res.authDeleted) {
+                        setFeedback({
+                          type: 'ok',
+                          text: isEn
+                            ? 'Account data erased and signed out. Re-authenticate if needed to purge login credentials.'
+                            : 'खाता डेटा हटा दिया गया और लॉगआउट हो गया।',
+                        });
+                      }
+                    } catch (err) {
+                      setFeedback({
+                        type: 'err',
+                        text: err instanceof Error ? err.message : 'Failed to erase account.',
+                      });
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="min-h-[40px] px-4 rounded-xl bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {isEn ? 'Confirm Account Deletion' : 'पक्का हटाएँ'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmAccountDelete(false)}
+                  className="min-h-[40px] px-4 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-medium"
+                >
+                  {ui.cancel}
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       </main>
     </div>

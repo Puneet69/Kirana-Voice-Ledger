@@ -91,8 +91,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         await sendAccountPasswordReset(email);
         setStatusMsg(
           isEn
-            ? 'Password reset email sent. Check your inbox.'
-            : 'पासवर्ड रीसेट लिंक ईमेल पर भेज दिया गया है।',
+            ? 'If an account matches this email, a password reset link has been sent.'
+            : 'यदि इस ईमेल से खाता जुड़ा है, तो पासवर्ड रीसेट लिंक भेज दिया गया है।',
         );
         setMode('login');
       } else if (mode === 'login') {
@@ -592,13 +592,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   id="auth-pass"
                   type="password"
                   required
-                  minLength={6}
+                  minLength={mode === 'login' ? 6 : 8}
                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
                   className="w-full min-h-[48px] rounded-xl border border-slate-300 px-3.5 text-sm"
                 />
+                {mode === 'register' && (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {isEn
+                      ? 'Minimum 8 characters, including at least one letter and one number.'
+                      : 'कम से कम 8 अक्षर, जिसमें अक्षर और अंक दोनों शामिल हों।'}
+                  </p>
+                )}
               </div>
             )}
 

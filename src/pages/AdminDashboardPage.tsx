@@ -257,10 +257,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             <input
               type="password"
               required
-              minLength={6}
+              minLength={8}
               value={tempPassword}
               onChange={(e) => setTempPassword(e.target.value)}
-              placeholder={isEn ? 'Temporary Password (min 6 chars) *' : 'अस्थायी पासवर्ड (कम से कम 6 अक्षर) *'}
+              placeholder={isEn ? 'Temporary Password (min 8 chars, A-Z & 0-9) *' : 'अस्थायी पासवर्ड (कम से कम 8 अक्षर और अंक) *'}
               className="min-h-[48px] rounded-xl border border-slate-300 px-3.5 text-sm"
             />
             <div className="sm:col-span-2">

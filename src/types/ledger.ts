@@ -68,8 +68,8 @@ export const CustomerSchema = z.object({
   storeName: z.string().max(100).optional(),
   name: z.string().min(1).max(120),
   phone: z.string().max(20).default(''),
-  aliases: z.array(z.string()).default([]),
-  creditLimit: z.number().nonnegative().default(5000),
+  aliases: z.array(z.string().max(120)).max(10).default([]),
+  creditLimit: z.number().finite().nonnegative().max(10_000_000).default(5000),
   preferredLanguage: LanguageCodeSchema.default('hi'),
   archived: z.boolean().default(false),
   lastReminderAt: z.string().nullable().default(null),
@@ -77,9 +77,9 @@ export const CustomerSchema = z.object({
   inviteCode: z.string().nullable().optional(),
   consentAccepted: z.boolean().optional(),
   consentAt: z.string().nullable().optional(),
-  cachedBalance: z.number().optional(),
-  cachedTotalCredit: z.number().nonnegative().optional(),
-  cachedTotalPayment: z.number().nonnegative().optional(),
+  cachedBalance: z.number().finite().min(-100_000_000).max(100_000_000).optional(),
+  cachedTotalCredit: z.number().finite().nonnegative().max(100_000_000).optional(),
+  cachedTotalPayment: z.number().finite().nonnegative().max(100_000_000).optional(),
   createdAt: z.string().min(1),
 });
 
@@ -92,7 +92,7 @@ export const TransactionSchema = z.object({
   customerId: z.string().min(1),
   linkedCustomerUid: z.string().nullable().optional(),
   type: TransactionTypeSchema,
-  amount: z.number().positive(),
+  amount: z.number().finite().positive().max(10_000_000),
   timestamp: z.string().min(1), // ISO UTC
   createdAt: z.string().min(1), // ISO UTC
   mode: PaymentModeSchema.default('other'),
@@ -148,8 +148,8 @@ export type AppSettings = z.infer<typeof AppSettingsSchema>;
 export const BackupDataSchema = z.object({
   version: z.number().int().positive(),
   exportedAt: z.string().min(1),
-  customers: z.array(CustomerSchema),
-  transactions: z.array(TransactionSchema),
+  customers: z.array(CustomerSchema).max(5000),
+  transactions: z.array(TransactionSchema).max(50000),
   settings: AppSettingsSchema.optional(),
 });
 
@@ -217,10 +217,10 @@ export const LLMVoiceItemSchema = z.object({
     'list_overdue',
     'unknown',
   ]),
-  customerName: z.string().default(''),
-  amount: z.number().positive().nullable().default(null),
+  customerName: z.string().max(120).default(''),
+  amount: z.number().finite().positive().max(10_000_000).nullable().default(null),
   mode: PaymentModeSchema.default('other'),
-  description: z.string().default(''),
+  description: z.string().max(240).default(''),
   dateOffsetDays: z.number().int().min(-365).max(365).default(0),
   promiseOffsetDays: z.number().int().min(0).max(365).nullable().default(null),
 });

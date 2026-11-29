@@ -78,6 +78,11 @@ interface DashboardPageProps {
   onOpenWhatsApp: (customerMetrics: CustomerMetrics) => void;
   onUndoLatest: () => void;
   onQuickBackup: () => void;
+  transactionsHasMore?: boolean;
+  loadingOlderTransactions?: boolean;
+  recomputingBalances?: boolean;
+  onLoadOlderTransactions?: () => Promise<void> | void;
+  onRecomputeAllBalances?: () => Promise<unknown>;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
@@ -111,12 +116,60 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onOpenWhatsApp,
   onUndoLatest,
   onQuickBackup,
+  transactionsHasMore = false,
+  loadingOlderTransactions = false,
+  recomputingBalances = false,
+  onLoadOlderTransactions,
+  onRecomputeAllBalances,
 }) => {
   const ui = getUIStrings(language);
   const customerMap = new Map(customers.map((c) => [c.id, c]));
 
   return (
     <div className="space-y-6">
+      {transactionsHasMore && (
+        <div className="bg-teal-50 border border-teal-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-teal-950 font-medium">
+            {language === 'en'
+              ? `Showing latest ${transactions.length} transactions. Totals use live cached balances; load all entries to compute complete ageing.`
+              : `ताज़ा ${transactions.length} लेन-देन दिख रहे हैं। कुल बकाया सही है; पूरी उम्र-गणना (ageing) के लिए पुराना रिकॉर्ड लोड करें।`}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {onLoadOlderTransactions && (
+              <button
+                type="button"
+                disabled={loadingOlderTransactions}
+                onClick={() => void onLoadOlderTransactions()}
+                className="min-h-[36px] px-3 rounded-xl border border-teal-300 bg-white text-xs font-semibold text-teal-900 disabled:opacity-50"
+              >
+                {loadingOlderTransactions
+                  ? language === 'en'
+                    ? 'Loading…'
+                    : 'लोड हो रहा है…'
+                  : language === 'en'
+                    ? 'Load older'
+                    : 'पुराना लोड करें'}
+              </button>
+            )}
+            {onRecomputeAllBalances && (
+              <button
+                type="button"
+                disabled={recomputingBalances}
+                onClick={() => void onRecomputeAllBalances()}
+                className="min-h-[36px] px-3 rounded-xl bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {recomputingBalances
+                  ? language === 'en'
+                    ? 'Loading all…'
+                    : 'सभी लोड हो रहे हैं…'
+                  : language === 'en'
+                    ? 'Load all & recompute ageing'
+                    : 'सभी लोड करें'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {/* Backup Reminder */}
       {backupDue && (
         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">

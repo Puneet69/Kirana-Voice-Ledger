@@ -45,6 +45,9 @@ interface CustomersPageProps {
     txCount: number,
   ) => { action: string; message: string };
   onGenerateCustomerInvite?: (customer: Customer) => Promise<CustomerInvite>;
+  hasMoreTransactions?: boolean;
+  loadingMoreTransactions?: boolean;
+  onLoadMoreTransactions?: () => void;
 }
 
 export const CustomersPage: React.FC<CustomersPageProps> = ({
@@ -60,6 +63,9 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   onReverseTransaction,
   onArchiveOrDeleteCustomer,
   onGenerateCustomerInvite,
+  hasMoreTransactions = false,
+  loadingMoreTransactions = false,
+  onLoadMoreTransactions,
 }) => {
   const ui = getUIStrings(language);
   const [search, setSearch] = useState('');
@@ -480,6 +486,25 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                 );
               })}
             </ul>
+          )}
+
+          {hasMoreTransactions && onLoadMoreTransactions && (
+            <div className="pt-2 flex justify-center">
+              <button
+                type="button"
+                disabled={loadingMoreTransactions}
+                onClick={onLoadMoreTransactions}
+                className="min-h-[44px] px-4 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {loadingMoreTransactions
+                  ? language === 'en'
+                    ? 'Loading older entries…'
+                    : 'पुराना इतिहास खुल रहा है…'
+                  : language === 'en'
+                    ? 'Load Older History'
+                    : 'पुराना इतिहास देखें'}
+              </button>
+            </div>
           )}
         </section>
       </div>

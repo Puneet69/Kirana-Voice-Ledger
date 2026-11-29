@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Volume2, X } from 'lucide-react';
-import { getUIStrings } from '../config/languages';
+import { Mic, MicOff, X } from 'lucide-react';
+import { auth } from '../lib/firebase';
 import type { LanguageCode } from '../types/ledger';
 
 interface GeminiLiveVoiceModalProps {
@@ -16,9 +16,8 @@ export const GeminiLiveVoiceModal: React.FC<GeminiLiveVoiceModalProps> = ({
   onClose,
   shopName,
 }) => {
-  const ui = getUIStrings(language);
   const [active, setActive] = useState(false);
-  const [status, setStatus] = useState<string>('Tap Start Voice Chat to talk with Gemini Live AI.');
+  const [status, setStatus] = useState<string>('Tap Start Voice Chat to talk with Kirana Live Voice.');
   const [error, setError] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -110,10 +109,50 @@ export const GeminiLiveVoiceModal: React.FC<GeminiLiveVoiceModalProps> = ({
     setStatus(isEn ? 'Voice conversation ended.' : 'वॉइस बातचीत समाप्त हुई।');
   };
 
+  const startMicrophoneStream = async (ws: WebSocket, inputCtx: AudioContext) => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const source = inputCtx.createMediaStreamSource(stream);
+      sourceRef.current = source;
+      const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+      processorRef.current = processor;
+
+      source.connect(processor);
+      processor.connect(inputCtx.destination);
+
+      processor.onaudioprocess = (e) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          const base64 = pcmToBase64(e.inputBuffer.getChannelData(0));
+          ws.send(JSON.stringify({ audio: base64 }));
+        }
+      };
+
+      setActive(true);
+      setStatus(isEn ? 'Connected! Talk naturally…' : 'कनेक्ट हो गया! अब बोलें…');
+    } catch {
+      setError(isEn ? 'Microphone permission denied or unavailable.' : 'माइक्रोफ़ोन की अनुमति नहीं मिली।');
+      stopSession();
+    }
+  };
+
   const startSession = async () => {
     setError(null);
-    setStatus(isEn ? 'Connecting to Gemini Live API…' : 'जेमिनी लाइव एआई से कनेक्ट हो रहा है…');
+    setStatus(isEn ? 'Connecting to Live Voice…' : 'लाइव वॉइस से कनेक्ट हो रहा है…');
     try {
+      const idToken =
+        auth.currentUser && typeof auth.currentUser.getIdToken === 'function'
+          ? await auth.currentUser.getIdToken()
+          : null;
+      if (!idToken) {
+        setError(
+          isEn
+            ? 'Please sign in with a verified account to use Live Voice.'
+            : 'लाइव वॉइस के लिए कृपया सत्यापित खाते से लॉगिन करें।',
+        );
+        return;
+      }
+
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${protocol}//${location.host}/live`;
       const ws = new WebSocket(wsUrl);
@@ -125,39 +164,20 @@ export const GeminiLiveVoiceModal: React.FC<GeminiLiveVoiceModalProps> = ({
       outputCtxRef.current = outputCtx;
       nextStartTimeRef.current = 0;
 
-      ws.onopen = async () => {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          mediaStreamRef.current = stream;
-          const source = inputCtx.createMediaStreamSource(stream);
-          sourceRef.current = source;
-          const processor = inputCtx.createScriptProcessor(4096, 1, 1);
-          processorRef.current = processor;
-
-          source.connect(processor);
-          processor.connect(inputCtx.destination);
-
-          processor.onaudioprocess = (e) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              const base64 = pcmToBase64(e.inputBuffer.getChannelData(0));
-              ws.send(JSON.stringify({ audio: base64 }));
-            }
-          };
-
-          setActive(true);
-          setStatus(isEn ? 'Connected! Talk naturally to Gemini Live…' : 'कनेक्ट हो गया! जेमिनी लाइव से बात करें…');
-        } catch {
-          setError(isEn ? 'Microphone permission denied or unavailable.' : 'माइक्रोफ़ोन की अनुमति नहीं मिली।');
-          stopSession();
-        }
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'auth', token: idToken }));
       };
 
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
           if (msg.error) {
-            setError(msg.error);
+            setError(String(msg.error));
             stopSession();
+            return;
+          }
+          if (msg.ready) {
+            void startMicrophoneStream(ws, inputCtx);
             return;
           }
           if (msg.audio) {
@@ -169,7 +189,7 @@ export const GeminiLiveVoiceModal: React.FC<GeminiLiveVoiceModalProps> = ({
       };
 
       ws.onerror = () => {
-        setError(isEn ? 'Live WebSocket connection error. Ensure API key is configured in Secrets.' : 'कनेक्शन त्रुटि।');
+        setError(isEn ? 'Live WebSocket connection error.' : 'कनेक्शन त्रुटि।');
         stopSession();
       };
 

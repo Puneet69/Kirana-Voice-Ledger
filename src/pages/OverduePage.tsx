@@ -12,6 +12,11 @@ interface OverduePageProps {
   transactions: Transaction[];
   onOpenCustomer: (customerId: string) => void;
   onOpenWhatsApp: (metrics: CustomerMetrics) => void;
+  transactionsHasMore?: boolean;
+  loadingOlderTransactions?: boolean;
+  recomputingBalances?: boolean;
+  onLoadOlderTransactions?: () => Promise<void> | void;
+  onRecomputeAllBalances?: () => Promise<unknown>;
 }
 
 type BucketFilter = 'all' | '0-30' | '31-60' | '61-90' | '90+';
@@ -22,6 +27,11 @@ export const OverduePage: React.FC<OverduePageProps> = ({
   transactions,
   onOpenCustomer,
   onOpenWhatsApp,
+  transactionsHasMore = false,
+  loadingOlderTransactions = false,
+  recomputingBalances = false,
+  onLoadOlderTransactions,
+  onRecomputeAllBalances,
 }) => {
   const ui = getUIStrings(language);
   const [bucket, setBucket] = useState<BucketFilter>('all');
@@ -30,10 +40,12 @@ export const OverduePage: React.FC<OverduePageProps> = ({
     () =>
       customers
         .filter((c) => !c.archived)
-        .map((c) => computeCustomerMetrics(c, transactions))
+        .map((c) =>
+          computeCustomerMetrics(c, transactions, new Date(), { truncated: transactionsHasMore }),
+        )
         .filter((m) => m.balance > 0)
         .sort((a, b) => b.oldestUnpaidDays - a.oldestUnpaidDays || b.balance - a.balance),
-    [customers, transactions],
+    [customers, transactions, transactionsHasMore],
   );
 
   const totals = useMemo(() => {
@@ -64,6 +76,50 @@ export const OverduePage: React.FC<OverduePageProps> = ({
             : 'FIFO नियम के अनुसार सबसे पुराने बिना चुकाए बिल पहले गिने जाते हैं।'}
         </p>
       </div>
+
+      {transactionsHasMore && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-amber-950 font-medium">
+            {language === 'en'
+              ? 'Older transactions are not loaded yet. FIFO ageing is paused so partial history cannot miscalculate overdue buckets.'
+              : 'पुराने लेन-देन अभी लोड नहीं हैं। गलत बकाया गणना रोकने के लिए FIFO उम्र-गणना रुकी हुई है।'}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {onLoadOlderTransactions && (
+              <button
+                type="button"
+                disabled={loadingOlderTransactions}
+                onClick={() => void onLoadOlderTransactions()}
+                className="min-h-[40px] px-3 rounded-xl border border-amber-400 bg-white text-xs font-semibold text-amber-950 disabled:opacity-50"
+              >
+                {loadingOlderTransactions
+                  ? language === 'en'
+                    ? 'Loading…'
+                    : 'लोड हो रहा है…'
+                  : language === 'en'
+                    ? 'Load older'
+                    : 'पुराना लोड करें'}
+              </button>
+            )}
+            {onRecomputeAllBalances && (
+              <button
+                type="button"
+                disabled={recomputingBalances}
+                onClick={() => void onRecomputeAllBalances()}
+                className="min-h-[40px] px-3.5 rounded-xl bg-amber-800 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {recomputingBalances
+                  ? language === 'en'
+                    ? 'Loading all…'
+                    : 'सभी लोड हो रहे हैं…'
+                  : language === 'en'
+                    ? 'Load all & compute ageing'
+                    : 'सभी लोड करें और गिनें'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Ageing Bucket Interactive Filter Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">

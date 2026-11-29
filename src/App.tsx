@@ -22,7 +22,12 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { useFirestoreStoreLedger } from './hooks/useFirestoreStoreLedger';
 import { useLedgerStore } from './hooks/useLedgerStore';
 import { useVoiceCapture } from './hooks/useVoiceCapture';
-import { createStore, subscribeOwnedStores } from './services/firebaseLedgerService';
+import {
+  archiveOrDeleteStore,
+  createStore,
+  subscribeOwnedStores,
+  updateStore,
+} from './services/firebaseLedgerService';
 import { computeDashboardMetrics } from './services/ledgerEngine';
 import { isBackupDue } from './services/storage';
 import type {
@@ -415,6 +420,9 @@ export const ShopkeeperWorkspace: React.FC<ShopkeeperWorkspaceProps> = ({
                   }}
                   onArchiveOrDeleteCustomer={ledger.archiveOrDeleteCustomer}
                   onGenerateCustomerInvite={ledger.generateInviteForCustomer}
+                  hasMoreTransactions={ledger.hasMoreTransactions}
+                  loadingMoreTransactions={ledger.loadingMoreTransactions}
+                  onLoadMoreTransactions={() => void ledger.loadMoreTransactions()}
                 />
               )}
 
@@ -509,6 +517,32 @@ export const ShopkeeperWorkspace: React.FC<ShopkeeperWorkspaceProps> = ({
           });
           setStores((prev) => [...prev, created]);
           return created;
+        }}
+        onUpdateStore={async (storeId, patch) => {
+          await updateStore(storeId, patch);
+          setStores((prev) =>
+            prev.map((s) => (s.id === storeId ? { ...s, ...patch } : s)),
+          );
+          showToast(language === 'en' ? 'Store updated.' : 'दुकान अपडेट हो गई।');
+        }}
+        onArchiveOrDeleteStore={async (store) => {
+          const res = await archiveOrDeleteStore(store);
+          setStores((prev) => {
+            if (res.action === 'deleted') {
+              return prev.filter((s) => s.id !== store.id);
+            }
+            const nextArchived = res.action === 'archived';
+            return prev.map((s) =>
+              s.id === store.id ? { ...s, archived: nextArchived } : s,
+            );
+          });
+          if (res.action !== 'unarchived' && activeStoreId === store.id) {
+            const remaining = stores.find((s) => s.id !== store.id && !s.archived);
+            setActiveStoreId(remaining?.id ?? null);
+            setSelectedCustomerId(null);
+          }
+          showToast(res.message);
+          return res;
         }}
         onClose={() => setStoreModalOpen(false)}
       />

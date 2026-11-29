@@ -32,9 +32,15 @@ const FILLER_WORDS = new Set([
   'ji', 'jee', 'bhaiya', 'aunty', 'uncle', 'sahab', 'saheb', 'didi',
 ]);
 
+const UNSAFE_UNICODE_RE = /[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g;
+const MAX_VOICE_TRANSCRIPT_LENGTH = 1000;
+
 // Stage 1 & 2: Normalize transcript
 export function normalizeTranscript(raw: string): string {
-  const digitsFixed = normalizeDevanagariDigits(raw)
+  const sanitized = raw
+    .replace(UNSAFE_UNICODE_RE, ' ')
+    .slice(0, MAX_VOICE_TRANSCRIPT_LENGTH);
+  const digitsFixed = normalizeDevanagariDigits(sanitized)
     .replace(/₹/g, ' ₹ ')
     .replace(/\s+/g, ' ')
     .trim();

@@ -118,10 +118,16 @@ export const VoiceConfirmationQueue: React.FC<VoiceConfirmationQueueProps> = ({
       const outstandingSum = useAllStores
         ? allStoresSummaries!.reduce((acc, s) => acc + s.totalOutstanding, 0)
         : dashboardMetrics.totalOutstanding;
+      const hasAllStoreTxs = useAllStores && sourceTxs.length > 0;
       const scopeLabelHi = useAllStores ? 'सभी दुकानों का ' : storeName ? `${storeName} का ` : '';
       const scopeLabelEn = useAllStores ? 'across all stores' : storeName ? `for ${storeName}` : '';
       const dayHi = offset === -1 ? 'कल' : 'आज';
       const dayEn = offset === -1 ? 'Yesterday' : 'Today';
+      if (useAllStores && !hasAllStoreTxs) {
+        return language === 'en'
+          ? `Total outstanding ${scopeLabelEn} (${allStoresSummaries!.length} stores) is ${formatINR(outstandingSum)}. Open Reports for store-wise breakdown.`
+          : `${scopeLabelHi}(${allStoresSummaries!.length} दुकानें) कुल बकाया ${formatINR(outstandingSum)} है।`;
+      }
       return language === 'en'
         ? `${dayEn} ${scopeLabelEn}: ${formatINR(creditSum)} udhaar given, ${formatINR(paymentSum)} jama received. Total outstanding is ${formatINR(outstandingSum)}.`
         : `${scopeLabelHi}${dayHi} ${formatINR(creditSum)} उधार दिया गया और ${formatINR(paymentSum)} जमा प्राप्त हुआ। कुल बकाया ${formatINR(outstandingSum)} है।`;
@@ -306,6 +312,10 @@ export const VoiceConfirmationQueue: React.FC<VoiceConfirmationQueueProps> = ({
             else reportPayment += tx.amount;
           }
         }
+        const allStoresOutstanding = useAllStores
+          ? allStoresSummaries!.reduce((acc, s) => acc + s.totalOutstanding, 0)
+          : dashboardMetrics.totalOutstanding;
+        const showOutstandingOnly = useAllStores && sourceTxs.length === 0;
         return (
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
             <h3 className="font-bold text-slate-900">
@@ -324,24 +334,35 @@ export const VoiceConfirmationQueue: React.FC<VoiceConfirmationQueueProps> = ({
                   ? ` · ${storeName}`
                   : ''}
             </h3>
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <div>
+            {showOutstandingOnly ? (
+              <div className="text-sm">
                 <span className="text-slate-500 block text-xs">
-                  {offset === -1 ? (language === 'en' ? 'Udhaar Given' : 'कल का उधार') : ui.todayUdhaar}
+                  {language === 'en' ? 'Total Outstanding Across Stores' : 'सभी दुकानों का कुल बकाया'}
                 </span>
-                <span className="font-bold text-amber-800 font-mono-num">
-                  {formatINR(reportCredit)}
+                <span className="text-lg font-extrabold text-teal-900 font-mono-num">
+                  {formatINR(allStoresOutstanding)}
                 </span>
               </div>
-              <div>
-                <span className="text-slate-500 block text-xs">
-                  {offset === -1 ? (language === 'en' ? 'Jama Received' : 'कल की जमा') : ui.todayJama}
-                </span>
-                <span className="font-bold text-emerald-700 font-mono-num">
-                  {formatINR(reportPayment)}
-                </span>
+            ) : (
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div>
+                  <span className="text-slate-500 block text-xs">
+                    {offset === -1 ? (language === 'en' ? 'Udhaar Given' : 'कल का उधार') : ui.todayUdhaar}
+                  </span>
+                  <span className="font-bold text-amber-800 font-mono-num">
+                    {formatINR(reportCredit)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-xs">
+                    {offset === -1 ? (language === 'en' ? 'Jama Received' : 'कल की जमा') : ui.todayJama}
+                  </span>
+                  <span className="font-bold text-emerald-700 font-mono-num">
+                    {formatINR(reportPayment)}
+                  </span>
+                </div>
               </div>
-            </div>
+            )}
             <button
               type="button"
               onClick={() => onDismissItem(current.id)}

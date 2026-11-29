@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Database,
@@ -69,6 +69,12 @@ export const ReportsBackupPage: React.FC<ReportsBackupPageProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (onRefreshAllStores) {
+      void onRefreshAllStores();
+    }
+  }, [onRefreshAllStores]);
 
   const report = useMemo(
     () => computePeriodicReport(customers, transactions, period),
@@ -323,6 +329,9 @@ export const ReportsBackupPage: React.FC<ReportsBackupPageProps> = ({
         </div>
 
         <p className="text-xs text-slate-600">
+          {language === 'en'
+            ? 'Backup and restore apply to the currently selected store. '
+            : 'बैकअप और रीस्टोर वर्तमान चुनी हुई दुकान पर लागू होता है। '}
           {settings.lastBackupAt
             ? `${language === 'en' ? 'Last backup:' : 'आखिरी बैकअप:'} ${formatISTDate(settings.lastBackupAt, language)}`
             : language === 'en'

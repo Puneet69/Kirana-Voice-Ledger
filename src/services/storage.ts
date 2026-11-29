@@ -358,11 +358,19 @@ export function exportBackupJson(
   return JSON.stringify(payload, null, 2);
 }
 
+export const MAX_BACKUP_JSON_BYTES = 5 * 1024 * 1024;
+
 export function parseAndValidateBackupJson(jsonText: string): {
   ok: boolean;
   data?: BackupData;
   error?: string;
 } {
+  if (jsonText.length > MAX_BACKUP_JSON_BYTES) {
+    return {
+      ok: false,
+      error: 'Backup file exceeds the 5 MB safety limit.',
+    };
+  }
   try {
     const raw = JSON.parse(jsonText);
     const parsed = BackupDataSchema.safeParse(raw);

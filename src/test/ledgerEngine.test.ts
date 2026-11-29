@@ -266,13 +266,14 @@ describe('Persistence, Duplicate Guard, Backup/Restore, WhatsApp & CSV Safety', 
   it('validates Indian phone numbers, WhatsApp URLs, and 3-day cooldown', () => {
     expect(validateIndianPhone('+91 98765 43210').e164WithoutPlus).toBe('919876543210');
     expect(validateIndianPhone('12345').valid).toBe(false);
+    expect(validateIndianPhone('98765abc43210').valid).toBe(false);
     const url = buildWhatsAppUrl('09876543210', 'Namaste ₹500');
     expect(url).toContain('https://wa.me/919876543210?text=');
     expect(wasRemindedWithinDays(isoUtcWithISTDayOffset(-1, NOW), 3, NOW)).toBe(true);
     expect(wasRemindedWithinDays(isoUtcWithISTDayOffset(-4, NOW), 3, NOW)).toBe(false);
   });
 
-  it('validates JSON backup/restore and rejects orphan transactions', () => {
+  it('validates JSON backup/restore, enforces 5MB size cap, and rejects orphan or unbounded records', () => {
     const json = exportBackupJson([CUSTOMER], [], {
       language: 'hi',
       micMode: 'tap',
@@ -305,19 +306,40 @@ describe('Persistence, Duplicate Guard, Backup/Restore, WhatsApp & CSV Safety', 
       }),
     );
     expect(badRes.ok).toBe(false);
+
+    const unboundedRes = parseAndValidateBackupJson(
+      JSON.stringify({
+        version: 1,
+        exportedAt: NOW.toISOString(),
+        customers: [
+          {
+            ...CUSTOMER,
+            creditLimit: 999_999_999,
+          },
+        ],
+        transactions: [],
+      }),
+    );
+    expect(unboundedRes.ok).toBe(false);
+
+    const hugePayload = 'x'.repeat(5 * 1024 * 1024 + 10);
+    expect(parseAndValidateBackupJson(hugePayload).ok).toBe(false);
   });
 
-  it('neutralizes CSV formula injection payloads', () => {
+  it('neutralizes CSV formula injection payloads including leading newlines and whitespace', () => {
     const csv = buildSafeCsv(
       ['Name', 'Note'],
       [
         ['=CMD()', '+SUM(A1:A2)'],
         ['@evil', '-1+1'],
+        ['\n=CMD()', '  \t+1+1'],
       ],
     );
     expect(csv).toContain("'=CMD()");
     expect(csv).toContain("'+SUM(A1:A2)");
     expect(csv).toContain("'@evil");
     expect(csv).toContain("'-1+1");
+    expect(csv).toContain("'\n=CMD()");
+    expect(csv).toContain("'  \t+1+1");
   });
 });

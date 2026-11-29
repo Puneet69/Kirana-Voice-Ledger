@@ -1,20 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SUPPORTED_LANGUAGES } from '../config/languages';
-import { parseVoiceWithOptionalLlm } from '../services/llmAdapter';
 import {
   detectSpeechSupport,
   getSpeechRecognitionConstructor,
   type SpeechRecognitionLike,
 } from '../services/speechService';
+import { runVoicePipeline } from '../services/voiceParser';
 import type { Customer, LanguageCode, ParsedVoiceItem } from '../types/ledger';
 
 export type VoiceStatus = 'idle' | 'listening' | 'processing' | 'error';
 
-export function useVoiceCapture(
-  customers: Customer[],
-  language: LanguageCode,
-  enableLlmFallback: boolean,
-) {
+export function useVoiceCapture(customers: Customer[], language: LanguageCode) {
   const [status, setStatus] = useState<VoiceStatus>('idle');
   const [interimTranscript, setInterimTranscript] = useState('');
   const [finalTranscript, setFinalTranscript] = useState('');
@@ -52,17 +48,16 @@ export function useVoiceCapture(
       setErrorMessage(null);
       setFinalTranscript(trimmed);
 
-      const output = await parseVoiceWithOptionalLlm(trimmed, customers, {
+      const output = runVoicePipeline(trimmed, customers, {
         language,
         confidence,
-        enableLlmFallback,
       });
 
       setLowConfidenceWarning(output.lowConfidence);
       setQueue(output.items);
       setStatus('idle');
     },
-    [customers, enableLlmFallback, language],
+    [customers, language],
   );
 
   const stopListening = useCallback(() => {

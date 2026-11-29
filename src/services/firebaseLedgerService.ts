@@ -1,5 +1,6 @@
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -16,10 +17,12 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
@@ -36,7 +39,6 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
-import { computeCustomerBalance } from './ledgerEngine';
 import type {
   AdminAuditLog,
   Customer,
@@ -51,8 +53,10 @@ import type {
 } from '../types/ledger';
 
 // ---------------------------------------------------------------------------
-// Timestamp & ID Helpers
+// Timestamp, Money Bounds & CSPRNG ID Helpers
 // ---------------------------------------------------------------------------
+
+const MAX_MONEY_AMOUNT = 10_000_000;
 
 function toIsoString(value: unknown, fallback = new Date().toISOString()): string {
   if (!value) return fallback;
@@ -64,8 +68,23 @@ function toIsoString(value: unknown, fallback = new Date().toISOString()): strin
   return fallback;
 }
 
+function clampMoney(value: number, min = 0, max = MAX_MONEY_AMOUNT): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, Math.round(value * 100) / 100));
+}
+
+function randomFromAlphabet(alphabet: string, length: number): string {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += alphabet.charAt(bytes[i] % alphabet.length);
+  }
+  return out;
+}
+
 export function createFirestoreId(prefix: string): string {
-  const rand = Math.random().toString(36).slice(2, 8);
+  const rand = randomFromAlphabet('abcdefghijklmnopqrstuvwxyz0123456789', 8);
   return `${prefix}-${Date.now()}-${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
@@ -75,12 +94,25 @@ function generateInviteCode(storeName: string): string {
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 4)
     .padEnd(3, 'K');
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let suffix = '';
-  for (let i = 0; i < 6; i++) {
-    suffix += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
+  const suffix = randomFromAlphabet('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 10);
   return `${cleanPrefix}-${suffix}`;
+}
+
+function maskPhoneForInvite(phone: string): string {
+  const clean = phone.trim().replace(/\s+/g, '');
+  if (!clean) return '';
+  if (clean.length <= 4) return '****';
+  return `${'*'.repeat(Math.max(4, clean.length - 4))}${clean.slice(-4)}`.slice(0, 20);
+}
+
+export function validatePasswordStrength(password: string): void {
+  if (password.length < 8 || !/[a-zA-Z]/.test(password) || !/\d/.test(password)) {
+    const err = new Error(
+      'Password must be at least 8 characters and include both letters and numbers.',
+    );
+    (err as { code?: string }).code = 'auth/weak-password';
+    throw err;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -244,7 +276,7 @@ function mapInvite(id: string, data: Record<string, unknown>): CustomerInvite {
     phone: typeof data.phone === 'string' ? data.phone : '',
     status: (data.status as CustomerInvite['status']) ?? 'open',
     redeemedBy: typeof data.redeemedBy === 'string' ? data.redeemedBy : null,
-    expiresAt: typeof data.expiresAt === 'string' ? data.expiresAt : null,
+    expiresAt: data.expiresAt ? toIsoString(data.expiresAt) : null,
     consentAccepted: Boolean(data.consentAccepted),
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
@@ -330,13 +362,13 @@ export function formatFirebaseAuthError(error: unknown, isEn = true): string {
   }
   if (hay.includes('auth/email-already-in-use')) {
     return isEn
-      ? 'An account with this email already exists. Please switch to Sign In.'
-      : 'इस ईमेल से खाता पहले से बना है। कृपया लॉगिन टैब से साइन इन करें।';
+      ? 'Could not complete registration with this email. If you already have an account, please sign in or reset your password.'
+      : 'इस ईमेल से पंजीकरण पूरा नहीं हो सका। यदि खाता पहले से बना है, तो कृपया लॉगिन करें या पासवर्ड रीसेट करें।';
   }
   if (hay.includes('auth/weak-password')) {
     return isEn
-      ? 'Password is too weak. Please enter at least 6 characters.'
-      : 'पासवर्ड कमज़ोर है। कम से कम 6 अक्षर या अंक डालें।';
+      ? 'Password is too weak. Use at least 8 characters with both letters and numbers.'
+      : 'पासवर्ड कमज़ोर है। कम से कम 8 अक्षर और अंक दोनों मिलाकर डालें।';
   }
   if (hay.includes('auth/invalid-email')) {
     return isEn
@@ -445,6 +477,7 @@ export async function signUpShopkeeper(input: {
   displayName: string;
   phone?: string;
 }): Promise<User> {
+  validatePasswordStrength(input.password);
   const cred = await createUserWithEmailAndPassword(auth, input.email.trim(), input.password);
   await updateProfile(cred.user, { displayName: input.displayName.trim() });
   savePendingRegistration({
@@ -471,6 +504,7 @@ export async function signUpCustomerWithInvite(input: {
   if (cleanCode.length < 6) {
     throw new Error('Please enter a valid invite code from your kirana store.');
   }
+  validatePasswordStrength(input.password);
 
   const cred = await createUserWithEmailAndPassword(auth, input.email.trim(), input.password);
   await updateProfile(cred.user, { displayName: input.displayName.trim() });
@@ -490,11 +524,23 @@ export async function resendVerificationEmail(user: User): Promise<void> {
 }
 
 export async function sendAccountPasswordReset(email: string): Promise<void> {
-  await sendPasswordResetEmail(auth, email.trim());
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code ?? '').toLowerCase()
+        : '';
+    // Prevent account enumeration via password reset responses
+    if (code === 'auth/user-not-found') {
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function logoutCurrentUser(): Promise<void> {
-  await clearLocalUserCaches();
+  await clearLocalUserCaches({ purgeIndexedDb: true });
   await signOut(auth);
 }
 
@@ -713,6 +759,7 @@ export async function adminRegisterShopkeeper(input: {
   phone?: string;
   actorProfile: UserProfile;
 }): Promise<UserProfile> {
+  validatePasswordStrength(input.tempPassword);
   const secAuth = getSecondaryAuth();
   const cleanEmail = input.email.trim();
   const cleanName = input.displayName.trim().slice(0, 120);
@@ -909,6 +956,46 @@ export async function updateStore(
   }
 }
 
+export async function archiveOrDeleteStore(
+  store: Store,
+): Promise<{ action: 'archived' | 'unarchived' | 'deleted'; message: string }> {
+  const storeRef = doc(db, 'stores', store.id);
+  const custSnap = await getDocs(query(collection(db, 'stores', store.id, 'customers'), limit(1)));
+  const txSnap = await getDocs(query(collection(db, 'stores', store.id, 'transactions'), limit(1)));
+  const isEmpty = custSnap.empty && txSnap.empty;
+
+  if (store.archived && isEmpty) {
+    try {
+      await deleteDoc(storeRef);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `stores/${store.id}`);
+    }
+    return {
+      action: 'deleted',
+      message: 'Empty archived store permanently deleted.',
+    };
+  }
+
+  const nextArchived = !store.archived;
+  try {
+    await updateDoc(storeRef, {
+      archived: nextArchived,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stores/${store.id}`);
+  }
+
+  return {
+    action: nextArchived ? 'archived' : 'unarchived',
+    message: nextArchived
+      ? isEmpty
+        ? 'Store archived. You can permanently delete it while archived.'
+        : 'Store archived to safely preserve customers and ledger history.'
+      : 'Store restored from archive.',
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Store-Scoped Customers & Immutable Transactions
 // ---------------------------------------------------------------------------
@@ -943,22 +1030,23 @@ export function subscribeStoreCustomers(
 export function subscribeStoreTransactions(
   storeId: string,
   ownerId: string,
-  onData: (transactions: Transaction[]) => void,
+  onData: (transactions: Transaction[], hasMore?: boolean) => void,
   onError?: (err: Error) => void,
   maxTransactions = 300,
 ): Unsubscribe {
   const q = query(
     collection(db, 'stores', storeId, 'transactions'),
     where('ownerId', '==', ownerId),
+    orderBy('timestamp', 'desc'),
     limit(maxTransactions),
   );
   return onSnapshot(
     q,
     (snap) => {
-      const list = snap.docs
-        .map((d) => mapTransaction(d.id, d.data() as Record<string, unknown>))
-        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-      onData(list);
+      const list = snap.docs.map((d) =>
+        mapTransaction(d.id, d.data() as Record<string, unknown>),
+      );
+      onData(list, snap.docs.length >= maxTransactions);
     },
     (error) => {
       if (onError) onError(error);
@@ -967,11 +1055,39 @@ export function subscribeStoreTransactions(
   );
 }
 
+export async function fetchOlderStoreTransactions(input: {
+  storeId: string;
+  ownerId: string;
+  beforeTimestamp: string;
+  pageSize?: number;
+}): Promise<{ transactions: Transaction[]; hasMore: boolean }> {
+  const pageSize = input.pageSize ?? 300;
+  const q = query(
+    collection(db, 'stores', input.storeId, 'transactions'),
+    where('ownerId', '==', input.ownerId),
+    orderBy('timestamp', 'desc'),
+    startAfter(input.beforeTimestamp),
+    limit(pageSize),
+  );
+  try {
+    const snap = await getDocs(q);
+    const transactions = snap.docs.map((d) =>
+      mapTransaction(d.id, d.data() as Record<string, unknown>),
+    );
+    return {
+      transactions,
+      hasMore: snap.docs.length >= pageSize,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `stores/${input.storeId}/transactions`);
+  }
+}
+
 function sanitizeAliases(aliases: string[]): string[] {
   return aliases
     .map((a) => a.trim().slice(0, 120))
     .filter(Boolean)
-    .slice(0, 20);
+    .slice(0, 10);
 }
 
 export async function createStoreCustomer(input: {
@@ -991,7 +1107,7 @@ export async function createStoreCustomer(input: {
   const cleanName = input.name.trim().slice(0, 120);
   const cleanPhone = input.phone.trim().slice(0, 20);
   const cleanStoreName = input.storeName.trim().slice(0, 100) || 'Kirana Store';
-  const cleanLimit = Math.max(0, Number(input.creditLimit) || 0);
+  const cleanLimit = clampMoney(Number(input.creditLimit) || 0, 0, MAX_MONEY_AMOUNT);
 
   const payload = {
     id: customerId,
@@ -1070,7 +1186,9 @@ export async function updateStoreCustomer(
   if (patch.name !== undefined) cleanPatch.name = patch.name.trim().slice(0, 120);
   if (patch.phone !== undefined) cleanPatch.phone = patch.phone.trim().slice(0, 20);
   if (patch.aliases !== undefined) cleanPatch.aliases = sanitizeAliases(patch.aliases);
-  if (patch.creditLimit !== undefined) cleanPatch.creditLimit = Math.max(0, Number(patch.creditLimit) || 0);
+  if (patch.creditLimit !== undefined) {
+    cleanPatch.creditLimit = clampMoney(Number(patch.creditLimit) || 0, 0, MAX_MONEY_AMOUNT);
+  }
   if (patch.preferredLanguage !== undefined) cleanPatch.preferredLanguage = patch.preferredLanguage;
   if (patch.archived !== undefined) cleanPatch.archived = patch.archived;
   if (patch.lastReminderAt !== undefined) cleanPatch.lastReminderAt = patch.lastReminderAt;
@@ -1162,7 +1280,10 @@ export async function addStoreTransaction(input: {
 }): Promise<Transaction> {
   const txnId = createFirestoreId('tx');
   const nowIso = new Date().toISOString();
-  const cleanAmount = Math.round(input.amount * 100) / 100;
+  const cleanAmount = clampMoney(Number(input.amount), 0, MAX_MONEY_AMOUNT);
+  if (cleanAmount <= 0 || !Number.isFinite(input.amount) || input.amount > MAX_MONEY_AMOUNT) {
+    throw new Error('Transaction amount must be between ₹0.01 and ₹1,00,00,000.');
+  }
   const cleanTimestamp = input.timestamp ?? nowIso;
 
   const newTx: Transaction = {
@@ -1369,7 +1490,9 @@ export async function generateCustomerInvite(input: {
   const inviteRef = doc(db, 'customer_invites', code);
   const custRef = doc(db, 'stores', input.store.id, 'customers', input.customer.id);
 
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const expiresDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const expiresAtIso = expiresDate.toISOString();
+  const maskedPhone = maskPhoneForInvite(input.customer.phone);
 
   const batch = writeBatch(db);
   batch.set(inviteRef, {
@@ -1379,10 +1502,10 @@ export async function generateCustomerInvite(input: {
     customerId: input.customer.id,
     customerName: input.customer.name.slice(0, 120),
     ownerId: input.ownerId,
-    phone: input.customer.phone.slice(0, 20),
+    phone: maskedPhone,
     status: 'open',
     redeemedBy: null,
-    expiresAt,
+    expiresAt: Timestamp.fromDate(expiresDate),
     consentAccepted: false,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -1407,10 +1530,10 @@ export async function generateCustomerInvite(input: {
     customerId: input.customer.id,
     customerName: input.customer.name,
     ownerId: input.ownerId,
-    phone: input.customer.phone,
+    phone: maskedPhone,
     status: 'open',
     redeemedBy: null,
-    expiresAt,
+    expiresAt: expiresAtIso,
     consentAccepted: false,
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -1609,6 +1732,7 @@ export function subscribeLinkedCustomerRecordAndTxs(
   const txQuery = query(
     collection(db, 'stores', link.storeId, 'transactions'),
     where('linkedCustomerUid', '==', customerUid),
+    orderBy('timestamp', 'desc'),
     limit(300),
   );
   const unsubTx = onSnapshot(
@@ -1616,8 +1740,7 @@ export function subscribeLinkedCustomerRecordAndTxs(
     (snap) => {
       const list = snap.docs
         .map((d) => mapTransaction(d.id, d.data() as Record<string, unknown>))
-        .filter((tx) => tx.customerId === link.customerId)
-        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+        .filter((tx) => tx.customerId === link.customerId);
       onTransactions(list);
     },
     (error) => {
@@ -1662,7 +1785,7 @@ export async function restoreBackupToStore(input: {
         name: c.name.trim().slice(0, 120),
         phone: (c.phone ?? '').trim().slice(0, 20),
         aliases: cleanAliases,
-        creditLimit: Math.max(0, Number(c.creditLimit) || 0),
+        creditLimit: clampMoney(Number(c.creditLimit) || 0, 0, MAX_MONEY_AMOUNT),
         preferredLanguage: c.preferredLanguage ?? 'hi',
         archived: Boolean(c.archived),
         lastReminderAt: c.lastReminderAt ?? null,
@@ -1694,7 +1817,13 @@ export async function restoreBackupToStore(input: {
   // Step 2: Create active transactions (skip reversal markers on legacy imports by recreating active entries cleanly)
   const importedTxs: Transaction[] = [];
   const validTxs = input.transactions.filter(
-    (t) => !t.isReversal && t.status === 'active' && idMap.has(t.customerId),
+    (t) =>
+      !t.isReversal &&
+      t.status === 'active' &&
+      idMap.has(t.customerId) &&
+      Number.isFinite(t.amount) &&
+      t.amount > 0 &&
+      t.amount <= MAX_MONEY_AMOUNT,
   );
   for (let i = 0; i < validTxs.length; i += 400) {
     const slice = validTxs.slice(i, i + 400);
@@ -1703,6 +1832,7 @@ export async function restoreBackupToStore(input: {
       const newTxId = createFirestoreId('tx');
       const mappedCustId = idMap.get(tx.customerId)!;
       const txRef = doc(db, 'stores', input.store.id, 'transactions', newTxId);
+      const cleanAmt = clampMoney(tx.amount, 0.01, MAX_MONEY_AMOUNT);
       batch.set(txRef, {
         id: newTxId,
         storeId: input.store.id,
@@ -1710,7 +1840,7 @@ export async function restoreBackupToStore(input: {
         customerId: mappedCustId,
         linkedCustomerUid: null,
         type: tx.type,
-        amount: Math.round(tx.amount * 100) / 100,
+        amount: cleanAmt,
         timestamp: tx.timestamp,
         mode: tx.mode,
         description: (tx.description ?? '').slice(0, 240),
@@ -1725,6 +1855,7 @@ export async function restoreBackupToStore(input: {
       importedTxs.push({
         ...tx,
         id: newTxId,
+        amount: cleanAmt,
         storeId: input.store.id,
         ownerId: input.ownerId,
         customerId: mappedCustId,
@@ -1768,6 +1899,10 @@ export interface StoreAggregateSummary {
   totalOutstanding: number;
 }
 
+/**
+ * Computes multi-store combined outstanding totals using each customer's atomically
+ * maintained `cachedBalance` field, avoiding scanning hundreds of transactions per store.
+ */
 export async function fetchAllOwnedStoresSummary(
   ownerId: string,
   stores: Store[],
@@ -1782,29 +1917,19 @@ export async function fetchAllOwnedStoresSummary(
           limit(500),
         ),
       );
-      const txSnap = await getDocs(
-        query(
-          collection(db, 'stores', store.id, 'transactions'),
-          where('ownerId', '==', ownerId),
-          limit(500),
-        ),
-      );
       const customers = custSnap.docs.map((d) =>
         mapCustomer(d.id, d.data() as Record<string, unknown>),
-      );
-      const transactions = txSnap.docs.map((d) =>
-        mapTransaction(d.id, d.data() as Record<string, unknown>),
       );
       let totalOutstanding = 0;
       for (const c of customers) {
         if (c.archived) continue;
-        const bal = computeCustomerBalance(c.id, transactions);
+        const bal = typeof c.cachedBalance === 'number' ? c.cachedBalance : 0;
         if (bal > 0) totalOutstanding += bal;
       }
       results.push({
         store,
         customers,
-        transactions,
+        transactions: [],
         totalOutstanding: Math.round(totalOutstanding * 100) / 100,
       });
     } catch (error) {
@@ -1812,4 +1937,59 @@ export async function fetchAllOwnedStoresSummary(
     }
   }
   return results;
+}
+
+// ---------------------------------------------------------------------------
+// DPDP Act 2023 Customer Self-Unlink & Account Erasure
+// ---------------------------------------------------------------------------
+
+export async function unlinkCustomerStore(
+  userId: string,
+  link: CustomerStoreLink,
+): Promise<void> {
+  const custRef = doc(db, 'stores', link.storeId, 'customers', link.customerId);
+  const linkRef = doc(db, 'users', userId, 'linked_stores', link.id);
+  const batch = writeBatch(db);
+  batch.update(custRef, {
+    linkedUserId: null,
+    consentAccepted: false,
+    consentAt: null,
+    updatedAt: serverTimestamp(),
+  });
+  batch.delete(linkRef);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${userId}/linked_stores/${link.id}`);
+  }
+}
+
+export async function deleteCustomerAccountData(
+  userId: string,
+  links: CustomerStoreLink[],
+): Promise<{ authDeleted: boolean }> {
+  for (const link of links) {
+    await unlinkCustomerStore(userId, link);
+  }
+
+  try {
+    await deleteDoc(doc(db, 'users', userId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${userId}`);
+  }
+
+  await clearLocalUserCaches({ purgeIndexedDb: true });
+
+  const currentUser = auth.currentUser;
+  if (currentUser && currentUser.uid === userId) {
+    try {
+      await deleteUser(currentUser);
+      return { authDeleted: true };
+    } catch {
+      await signOut(auth);
+      return { authDeleted: false };
+    }
+  }
+  return { authDeleted: true };
 }

@@ -16,7 +16,16 @@ export interface PhoneValidationResult {
  * and `91XXXXXXXXXX` for wa.me links.
  */
 export function validateIndianPhone(raw: string): PhoneValidationResult {
-  const digits = raw.replace(/\D/g, '');
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 24 || !/^[\d\s+\-()]+$/.test(trimmed)) {
+    return {
+      valid: false,
+      normalized10: '',
+      e164WithoutPlus: '',
+      error: 'Valid 10-digit Indian mobile number required (starts with 6–9).',
+    };
+  }
+  const digits = trimmed.replace(/\D/g, '');
   let ten = digits;
   if (digits.length === 12 && digits.startsWith('91')) {
     ten = digits.slice(2);

@@ -9,6 +9,15 @@ import type {
 } from '../types/ledger';
 import { diffISTDays, isSameISTDay, istDayKeyWithOffset } from '../utils/istTime';
 
+export interface LedgerComputeOptions {
+  /**
+   * When true, `transactions` only contains a subset (e.g. first page).
+   * Balances use the customer's transactionally-maintained `cachedBalance`
+   * and FIFO ageing is deferred (`ageingComplete: false`) until all pages load.
+   */
+  truncated?: boolean;
+}
+
 /**
  * Pure ledger balance:
  * sum(active non-reversal credits) - sum(active non-reversal payments)
@@ -27,16 +36,56 @@ export function computeCustomerBalance(customerId: string, transactions: Transac
   return Math.round((credits - payments) * 100) / 100;
 }
 
+export function computeEffectiveCustomerBalance(
+  customer: Customer,
+  transactions: Transaction[],
+  truncated = false,
+): number {
+  if (truncated && typeof customer.cachedBalance === 'number') {
+    return Math.round(customer.cachedBalance * 100) / 100;
+  }
+  return computeCustomerBalance(customer.id, transactions);
+}
+
+export function recomputeAllCustomerTotals(
+  customers: Customer[],
+  allTransactions: Transaction[],
+): Map<string, { cachedBalance: number; cachedTotalCredit: number; cachedTotalPayment: number }> {
+  const map = new Map<
+    string,
+    { cachedBalance: number; cachedTotalCredit: number; cachedTotalPayment: number }
+  >();
+  for (const c of customers) {
+    map.set(c.id, { cachedBalance: 0, cachedTotalCredit: 0, cachedTotalPayment: 0 });
+  }
+  for (const tx of allTransactions) {
+    if (tx.status !== 'active' || tx.isReversal) continue;
+    const entry = map.get(tx.customerId);
+    if (!entry) continue;
+    if (tx.type === 'credit') entry.cachedTotalCredit += tx.amount;
+    else if (tx.type === 'payment') entry.cachedTotalPayment += tx.amount;
+  }
+  for (const entry of map.values()) {
+    entry.cachedTotalCredit = Math.round(entry.cachedTotalCredit * 100) / 100;
+    entry.cachedTotalPayment = Math.round(entry.cachedTotalPayment * 100) / 100;
+    entry.cachedBalance =
+      Math.round((entry.cachedTotalCredit - entry.cachedTotalPayment) * 100) / 100;
+  }
+  return map;
+}
+
 /**
  * FIFO Ageing Buckets:
  * Allocates total active payments against oldest active credits first (FIFO).
  * Remaining unpaid credit portions are bucketed by calendar IST days elapsed:
  * 0-30, 31-60, 61-90, 90+ days.
+ * Never computes balance or ageing from a truncated transaction list.
  */
 export function computeCustomerMetrics(
   customer: Customer,
   transactions: Transaction[],
   now: Date = new Date(),
+  options: LedgerComputeOptions = {},
 ): CustomerMetrics {
   const customerTxs = transactions
     .filter((tx) => tx.customerId === customer.id)
@@ -62,6 +111,38 @@ export function computeCustomerMetrics(
     } else {
       totalPayment += tx.amount;
     }
+  }
+
+  const isTruncated = Boolean(options.truncated);
+
+  if (isTruncated) {
+    const balance =
+      typeof customer.cachedBalance === 'number'
+        ? Math.round(customer.cachedBalance * 100) / 100
+        : Math.round((totalCredit - totalPayment) * 100) / 100;
+    const effCredit =
+      typeof customer.cachedTotalCredit === 'number'
+        ? Math.round(customer.cachedTotalCredit * 100) / 100
+        : Math.round(totalCredit * 100) / 100;
+    const effPayment =
+      typeof customer.cachedTotalPayment === 'number'
+        ? Math.round(customer.cachedTotalPayment * 100) / 100
+        : Math.round(totalPayment * 100) / 100;
+
+    return {
+      customer,
+      balance,
+      totalCredit: effCredit,
+      totalPayment: effPayment,
+      lastTransactionAt,
+      ageing: { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 },
+      overdueAmount: 0,
+      oldestUnpaidDays: 0,
+      latestPromiseDate,
+      creditLimitExceeded: customer.creditLimit > 0 && balance > customer.creditLimit,
+      transactionCount: customerTxs.length,
+      ageingComplete: false,
+    };
   }
 
   const balance = Math.round((totalCredit - totalPayment) * 100) / 100;
@@ -106,6 +187,7 @@ export function computeCustomerMetrics(
     latestPromiseDate,
     creditLimitExceeded: customer.creditLimit > 0 && balance > customer.creditLimit,
     transactionCount: customerTxs.length,
+    ageingComplete: true,
   };
 }
 
@@ -179,6 +261,7 @@ export function computeDashboardMetrics(
   customers: Customer[],
   transactions: Transaction[],
   now: Date = new Date(),
+  options: LedgerComputeOptions = {},
 ): DashboardMetrics {
   let totalOutstanding = 0;
   let totalAdvance = 0;
@@ -189,7 +272,7 @@ export function computeDashboardMetrics(
 
   for (const c of customers) {
     if (c.archived) continue;
-    const m = computeCustomerMetrics(c, transactions, now);
+    const m = computeCustomerMetrics(c, transactions, now, options);
     metricsList.push(m);
     if (m.balance > 0) {
       totalOutstanding += m.balance;
@@ -229,6 +312,7 @@ export function computeDashboardMetrics(
     total90Plus: Math.round(total90Plus * 100) / 100,
     topOverdue: overdueCustomers.slice(0, 5),
     latestTransactions,
+    ageingComplete: !options.truncated,
   };
 }
 
@@ -237,6 +321,7 @@ export function computePeriodicReport(
   transactions: Transaction[],
   period: 'weekly' | 'monthly',
   now: Date = new Date(),
+  options: LedgerComputeOptions = {},
 ): PeriodicReport {
   const daysBack = period === 'weekly' ? 6 : 29;
   const startDateIst = istDayKeyWithOffset(-daysBack, now);
@@ -274,7 +359,9 @@ export function computePeriodicReport(
         name: cust?.name ?? 'Unknown',
         credit: Math.round(sums.credit * 100) / 100,
         payment: Math.round(sums.payment * 100) / 100,
-        currentBalance: computeCustomerBalance(customerId, transactions),
+        currentBalance: cust
+          ? computeEffectiveCustomerBalance(cust, transactions, Boolean(options.truncated))
+          : computeCustomerBalance(customerId, transactions),
       };
     })
     .sort((a, b) => b.credit + b.payment - (a.credit + a.payment))

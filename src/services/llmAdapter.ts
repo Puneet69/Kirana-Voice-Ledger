@@ -1,3 +1,4 @@
+import { auth } from '../lib/firebase';
 import {
   LLMParseResultSchema,
   type Customer,
@@ -12,7 +13,7 @@ import { runVoicePipeline } from './voiceParser';
 
 /**
  * Attempts optional server-side LLM voice parsing via /api/voice/parse ONLY when
- * enabled by user and browser is online. Validates output strictly with Zod.
+ * enabled by user, authenticated, and browser is online. Validates output strictly with Zod.
  * Always falls back cleanly to the deterministic local parser.
  */
 export async function parseVoiceWithOptionalLlm(
@@ -44,11 +45,22 @@ export async function parseVoiceWithOptionalLlm(
   }
 
   try {
+    const idToken =
+      auth.currentUser && typeof auth.currentUser.getIdToken === 'function'
+        ? await auth.currentUser.getIdToken()
+        : null;
+    if (!idToken) {
+      return localResult;
+    }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     const res = await fetch('/api/voice/parse', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
       signal: controller.signal,
       body: JSON.stringify({
         transcript,

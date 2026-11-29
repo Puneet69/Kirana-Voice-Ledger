@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
 import {
   addStoreTransaction,
@@ -6,6 +6,7 @@ import {
   createStoreCustomer,
   deleteOrArchiveStoreCustomer,
   fetchAllOwnedStoresSummary,
+  fetchOlderStoreTransactions,
   generateCustomerInvite,
   restoreBackupToStore,
   reverseStoreTransaction,
@@ -81,11 +82,14 @@ export function useFirestoreStoreLedger(
       ? readCachedArray(getStoreCacheKeys(ownerId, activeStore.id).customers, CustomerSchema)
       : [],
   );
-  const [transactions, setTransactions] = useState<Transaction[]>(() =>
+  const [liveTransactions, setLiveTransactions] = useState<Transaction[]>(() =>
     activeStore
       ? readCachedArray(getStoreCacheKeys(ownerId, activeStore.id).transactions, TransactionSchema)
       : [],
   );
+  const [olderTransactions, setOlderTransactions] = useState<Transaction[]>([]);
+  const [hasMoreTransactions, setHasMoreTransactions] = useState<boolean>(false);
+  const [loadingMoreTransactions, setLoadingMoreTransactions] = useState<boolean>(false);
   const [settings, setSettings] = useState<AppSettings>(() =>
     readCachedSettings(ownerId, activeStore?.defaultLanguage),
   );
@@ -93,17 +97,27 @@ export function useFirestoreStoreLedger(
   const [syncError, setSyncError] = useState<string | null>(null);
   const [allStoresSummaries, setAllStoresSummaries] = useState<StoreAggregateSummary[]>([]);
 
+  const transactions = useMemo(() => {
+    if (olderTransactions.length === 0) return liveTransactions;
+    const seen = new Set(liveTransactions.map((t) => t.id));
+    return [...liveTransactions, ...olderTransactions.filter((t) => !seen.has(t.id))];
+  }, [liveTransactions, olderTransactions]);
+
   // Load cached data immediately when switching stores, then attach live Firestore listeners
   useEffect(() => {
     if (!activeStore || !ownerId) {
       setCustomers([]);
-      setTransactions([]);
+      setLiveTransactions([]);
+      setOlderTransactions([]);
+      setHasMoreTransactions(false);
       return;
     }
 
     const keys = getStoreCacheKeys(ownerId, activeStore.id);
     setCustomers(readCachedArray(keys.customers, CustomerSchema));
-    setTransactions(readCachedArray(keys.transactions, TransactionSchema));
+    setLiveTransactions(readCachedArray(keys.transactions, TransactionSchema));
+    setOlderTransactions([]);
+    setHasMoreTransactions(false);
     setSettings((prev) => ({
       ...prev,
       shopName: activeStore.name,
@@ -129,8 +143,9 @@ export function useFirestoreStoreLedger(
     const unsubTx = subscribeStoreTransactions(
       activeStore.id,
       ownerId,
-      (liveTxs) => {
-        setTransactions(liveTxs);
+      (liveTxs, hasMore) => {
+        setLiveTransactions(liveTxs);
+        setHasMoreTransactions(Boolean(hasMore));
         setSyncError(null);
         try {
           window.localStorage.setItem(keys.transactions, JSON.stringify(liveTxs));
@@ -145,21 +160,45 @@ export function useFirestoreStoreLedger(
       unsubCust();
       unsubTx();
     };
-  }, [ownerId, activeStore?.id, activeStore?.name]);
+  }, [ownerId, activeStore?.id, activeStore?.name, disableLiveSubscriptions]);
 
   // Backfill linkedCustomerUid onto historical transactions when a customer links via invite code
   useEffect(() => {
-    if (disableLiveSubscriptions || !activeStore || customers.length === 0 || transactions.length === 0) return;
-    const needsBackfill = transactions.some((tx) => {
+    if (disableLiveSubscriptions || !activeStore || customers.length === 0 || liveTransactions.length === 0) return;
+    const needsBackfill = liveTransactions.some((tx) => {
       const cust = customers.find((c) => c.id === tx.customerId);
       return cust?.linkedUserId && tx.linkedCustomerUid !== cust.linkedUserId;
     });
     if (needsBackfill) {
-      void syncLinkedCustomerUidOnTransactions(activeStore.id, customers, transactions).catch(
+      void syncLinkedCustomerUidOnTransactions(activeStore.id, customers, liveTransactions).catch(
         () => undefined,
       );
     }
-  }, [disableLiveSubscriptions, activeStore?.id, customers, transactions]);
+  }, [disableLiveSubscriptions, activeStore?.id, customers, liveTransactions]);
+
+  const loadMoreTransactions = useCallback(async () => {
+    if (disableLiveSubscriptions || !activeStore || !ownerId || loadingMoreTransactions) return;
+    const allLoaded = transactions;
+    const oldest = allLoaded[allLoaded.length - 1];
+    if (!oldest) return;
+    setLoadingMoreTransactions(true);
+    try {
+      const res = await fetchOlderStoreTransactions({
+        storeId: activeStore.id,
+        ownerId,
+        beforeTimestamp: oldest.timestamp,
+      });
+      setOlderTransactions((prev) => {
+        const seen = new Set(prev.map((t) => t.id));
+        return [...prev, ...res.transactions.filter((t) => !seen.has(t.id))];
+      });
+      setHasMoreTransactions(res.hasMore);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Failed to load older transactions.');
+    } finally {
+      setLoadingMoreTransactions(false);
+    }
+  }, [disableLiveSubscriptions, activeStore, ownerId, loadingMoreTransactions, transactions]);
 
   const refreshAllStoresSummary = useCallback(async () => {
     if (disableLiveSubscriptions || !ownerId || stores.length === 0) return [];
@@ -167,12 +206,6 @@ export function useFirestoreStoreLedger(
     setAllStoresSummaries(list);
     return list;
   }, [disableLiveSubscriptions, ownerId, stores]);
-
-  useEffect(() => {
-    if (!disableLiveSubscriptions && stores.length > 1) {
-      void refreshAllStoresSummary().catch(() => undefined);
-    }
-  }, [disableLiveSubscriptions, stores.length, refreshAllStoresSummary]);
 
   const updateSettings = useCallback(
     (patch: Partial<AppSettings>) => {
@@ -231,7 +264,10 @@ export function useFirestoreStoreLedger(
         aliases: input.aliases,
         creditLimit: input.creditLimit,
         preferredLanguage: input.preferredLanguage,
-      }).catch((err) => setSyncError(err instanceof Error ? err.message : 'Failed to save customer.'));
+      }).catch((err) => {
+        setCustomers((prev) => prev.filter((c) => c.id !== customerId));
+        setSyncError(err instanceof Error ? err.message : 'Failed to save customer.');
+      });
 
       return optimistic;
     },
@@ -241,14 +277,18 @@ export function useFirestoreStoreLedger(
   const updateCustomer = useCallback(
     (id: string, patch: Partial<AddCustomerInput>) => {
       if (!activeStore) return;
+      const previous = customers.find((c) => c.id === id);
       setCustomers((prev) =>
         prev.map((c) => (c.id === id ? { ...c, ...patch } : c)),
       );
-      void updateStoreCustomer(activeStore.id, id, patch).catch((err) =>
-        setSyncError(err instanceof Error ? err.message : 'Failed to update customer.'),
-      );
+      void updateStoreCustomer(activeStore.id, id, patch).catch((err) => {
+        if (previous) {
+          setCustomers((prev) => prev.map((c) => (c.id === id ? previous : c)));
+        }
+        setSyncError(err instanceof Error ? err.message : 'Failed to update customer.');
+      });
     },
-    [activeStore],
+    [activeStore, customers],
   );
 
   const archiveOrDeleteCustomer = useCallback(
@@ -261,6 +301,7 @@ export function useFirestoreStoreLedger(
       const target = customers.find((c) => c.id === id);
       if (!target) return { action: 'blocked', message: 'Customer not found.' };
 
+      const prevSnapshot = customers;
       const willDelete = Math.abs(balance) < 0.01 && txCount === 0;
       if (willDelete) {
         setCustomers((prev) => prev.filter((c) => c.id !== id));
@@ -268,9 +309,10 @@ export function useFirestoreStoreLedger(
         setCustomers((prev) => prev.map((c) => (c.id === id ? { ...c, archived: !c.archived } : c)));
       }
 
-      void deleteOrArchiveStoreCustomer(activeStore.id, target, balance, txCount).catch((err) =>
-        setSyncError(err instanceof Error ? err.message : 'Failed to update customer.'),
-      );
+      void deleteOrArchiveStoreCustomer(activeStore.id, target, balance, txCount).catch((err) => {
+        setCustomers(prevSnapshot);
+        setSyncError(err instanceof Error ? err.message : 'Failed to update customer.');
+      });
 
       return willDelete
         ? { action: 'deleted', message: 'Customer permanently deleted (zero balance & no history).' }
@@ -301,6 +343,9 @@ export function useFirestoreStoreLedger(
       if (!activeStore) throw new Error('No active store.');
       const cust = customers.find((c) => c.id === input.customerId);
       if (!cust) throw new Error('Customer not found.');
+      if (!Number.isFinite(input.amount) || input.amount <= 0 || input.amount > 10_000_000) {
+        throw new Error('Transaction amount must be between ₹0.01 and ₹1,00,00,000.');
+      }
 
       const nowIso = new Date().toISOString();
       const optimisticTx: Transaction = {
@@ -321,7 +366,7 @@ export function useFirestoreStoreLedger(
         reversalOf: null,
         reversalReason: null,
       };
-      setTransactions((prev) => [optimisticTx, ...prev]);
+      setLiveTransactions((prev) => [optimisticTx, ...prev]);
 
       void addStoreTransaction({
         storeId: activeStore.id,
@@ -334,9 +379,10 @@ export function useFirestoreStoreLedger(
         mode: input.mode,
         description: input.description,
         promiseDate: input.promiseDate,
-      }).catch((err) =>
-        setSyncError(err instanceof Error ? err.message : 'Failed to record transaction.'),
-      );
+      }).catch((err) => {
+        setLiveTransactions((prev) => prev.filter((t) => t.id !== optimisticTx.id));
+        setSyncError(err instanceof Error ? err.message : 'Failed to record transaction.');
+      });
 
       return optimisticTx;
     },
@@ -459,7 +505,11 @@ export function useFirestoreStoreLedger(
         setIsUnlocked(true);
         return;
       }
-      const salt = Math.random().toString(36).slice(2, 10);
+      const saltBytes = new Uint8Array(12);
+      crypto.getRandomValues(saltBytes);
+      const salt = Array.from(saltBytes)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
       const hash = await hashPin(pin, salt);
       updateSettings({ pinHash: hash, pinSalt: salt });
       setIsUnlocked(true);
@@ -484,6 +534,9 @@ export function useFirestoreStoreLedger(
   return {
     customers,
     transactions,
+    hasMoreTransactions,
+    loadingMoreTransactions,
+    loadMoreTransactions,
     settings,
     syncError,
     dismissSyncError: () => setSyncError(null),

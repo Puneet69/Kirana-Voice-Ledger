@@ -1,4 +1,4 @@
-const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
+const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r', '\n'];
 
 /**
  * Neutralizes spreadsheet formula injection (CSV/Excel DDE) by prefixing dangerous
@@ -7,8 +7,12 @@ const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
 export function sanitizeCsvCell(value: string | number | boolean | null | undefined): string {
   if (value === null || value === undefined) return '';
   let str = String(value);
-  const trimmedStart = str.replace(/^[ ]+/, '');
-  if (str.length > 0 && (FORMULA_PREFIXES.includes(str[0]) || (trimmedStart.length > 0 && FORMULA_PREFIXES.includes(trimmedStart[0])))) {
+  const trimmedStart = str.replace(/^\s+/, '');
+  if (
+    str.length > 0 &&
+    (FORMULA_PREFIXES.includes(str[0]) ||
+      (trimmedStart.length > 0 && FORMULA_PREFIXES.includes(trimmedStart[0])))
+  ) {
     str = `'${str}`;
   }
   if (/[",\n\r]/.test(str)) {

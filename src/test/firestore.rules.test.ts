@@ -6,7 +6,20 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  Timestamp,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const RULES_PATH = path.resolve(process.cwd(), 'firestore.rules');
@@ -76,10 +89,32 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
         createdAt: new Date(),
         updatedAt: new Date(),
       });
+      await setDoc(doc(adminDb, 'users', 'skSusp'), {
+        uid: 'skSusp',
+        email: 'sksusp@kirana.in',
+        displayName: 'Suspended Shopkeeper',
+        role: 'shopkeeper',
+        status: 'suspended',
+        phone: '',
+        approvedBy: 'admin1',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
       await setDoc(doc(adminDb, 'users', 'cust1'), {
         uid: 'cust1',
         email: 'cust1@example.com',
         displayName: 'Customer 1',
+        role: 'customer',
+        status: 'active',
+        phone: '',
+        approvedBy: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await setDoc(doc(adminDb, 'users', 'cust2'), {
+        uid: 'cust2',
+        email: 'cust2@example.com',
+        displayName: 'Customer 2',
         role: 'customer',
         status: 'active',
         phone: '',
@@ -92,6 +127,18 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
         storeId: 'store1',
         ownerId: 'sk1',
         name: 'Store One',
+        address: 'Market',
+        phone: '9876543210',
+        defaultLanguage: 'hi',
+        archived: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await setDoc(doc(adminDb, 'stores', 'storeSusp'), {
+        id: 'storeSusp',
+        storeId: 'storeSusp',
+        ownerId: 'skSusp',
+        name: 'Suspended Store',
         address: 'Market',
         phone: '9876543210',
         defaultLanguage: 'hi',
@@ -119,6 +166,26 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
         createdAt: new Date(),
         updatedAt: new Date(),
       });
+      await setDoc(doc(adminDb, 'stores', 'store1', 'customers', 'c2'), {
+        id: 'c2',
+        storeId: 'store1',
+        ownerId: 'sk1',
+        storeName: 'Store One',
+        name: 'Suresh',
+        phone: '9876543211',
+        aliases: [],
+        creditLimit: 5000,
+        preferredLanguage: 'hi',
+        archived: false,
+        linkedUserId: null,
+        inviteCode: 'INVOPEN123',
+        consentAccepted: false,
+        cachedBalance: 200,
+        cachedTotalCredit: 200,
+        cachedTotalPayment: 0,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
       await setDoc(doc(adminDb, 'stores', 'store1', 'transactions', 'tx1'), {
         id: 'tx1',
         storeId: 'store1',
@@ -135,6 +202,64 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
         isReversal: false,
         reversalOf: null,
         reversalReason: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await setDoc(doc(adminDb, 'stores', 'store1', 'transactions', 'tx2'), {
+        id: 'tx2',
+        storeId: 'store1',
+        ownerId: 'sk1',
+        customerId: 'c2',
+        linkedCustomerUid: null,
+        type: 'credit',
+        amount: 200,
+        timestamp: '2026-06-15T11:00:00.000Z',
+        mode: 'other',
+        description: 'Sugar',
+        promiseDate: null,
+        status: 'active',
+        isReversal: false,
+        reversalOf: null,
+        reversalReason: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await setDoc(doc(adminDb, 'users', 'cust1', 'linked_stores', 'store1_c1'), {
+        id: 'store1_c1',
+        userId: 'cust1',
+        storeId: 'store1',
+        storeName: 'Store One',
+        customerId: 'c1',
+        inviteCode: 'INVOLD1234',
+        createdAt: new Date(),
+      });
+      await setDoc(doc(adminDb, 'customer_invites', 'INVOPEN123'), {
+        code: 'INVOPEN123',
+        storeId: 'store1',
+        storeName: 'Store One',
+        customerId: 'c2',
+        customerName: 'Suresh',
+        ownerId: 'sk1',
+        phone: '******3211',
+        status: 'open',
+        redeemedBy: null,
+        expiresAt: Timestamp.fromDate(new Date(Date.now() + 86_400_000)),
+        consentAccepted: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await setDoc(doc(adminDb, 'customer_invites', 'INVEXPIRED'), {
+        code: 'INVEXPIRED',
+        storeId: 'store1',
+        storeName: 'Store One',
+        customerId: 'c2',
+        customerName: 'Suresh',
+        ownerId: 'sk1',
+        phone: '******3211',
+        status: 'open',
+        redeemedBy: null,
+        expiresAt: Timestamp.fromDate(new Date('2020-01-01T00:00:00.000Z')),
+        consentAccepted: false,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -189,6 +314,27 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
     );
   });
 
+  it('immediately revokes suspended shopkeeper read, list, and write access', async () => {
+    const skSuspDb = testEnv
+      .authenticatedContext('skSusp', { email: 'sksusp@kirana.in', email_verified: true })
+      .firestore();
+
+    await assertFails(getDoc(doc(skSuspDb, 'stores', 'storeSusp')));
+    await assertFails(
+      getDocs(query(collection(skSuspDb, 'stores'), where('ownerId', '==', 'skSusp'))),
+    );
+    await assertFails(
+      getDocs(
+        query(collection(skSuspDb, 'stores', 'storeSusp', 'customers'), where('ownerId', '==', 'skSusp')),
+      ),
+    );
+    await assertFails(
+      getDocs(
+        query(collection(skSuspDb, 'stores', 'storeSusp', 'transactions'), where('ownerId', '==', 'skSusp')),
+      ),
+    );
+  });
+
   it('blocks Admin from reading store ledgers, customers, or transactions', async () => {
     const adminDb = testEnv
       .authenticatedContext('admin1', {
@@ -203,7 +349,7 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
     await assertFails(getDoc(doc(adminDb, 'stores', 'store1', 'transactions', 'tx1')));
   });
 
-  it('enforces Customer read-only isolation and blocks role self-escalation', async () => {
+  it('enforces Customer read-only isolation, blocks cross-customer queries, and allows DPDP self-unlink', async () => {
     const custDb = testEnv
       .authenticatedContext('cust1', { email: 'cust1@example.com', email_verified: true })
       .firestore();
@@ -211,6 +357,11 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
     // Linked customer can read their own record and transaction
     await assertSucceeds(getDoc(doc(custDb, 'stores', 'store1', 'customers', 'c1')));
     await assertSucceeds(getDoc(doc(custDb, 'stores', 'store1', 'transactions', 'tx1')));
+
+    // Cannot read another customer's record or transaction in the same store, nor list unfiltered
+    await assertFails(getDoc(doc(custDb, 'stores', 'store1', 'customers', 'c2')));
+    await assertFails(getDoc(doc(custDb, 'stores', 'store1', 'transactions', 'tx2')));
+    await assertFails(getDocs(collection(custDb, 'stores', 'store1', 'customers')));
 
     // Customer cannot read store metadata or write transactions
     await assertFails(getDoc(doc(custDb, 'stores', 'store1')));
@@ -239,9 +390,20 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
         updatedAt: serverTimestamp(),
       }),
     );
+
+    // Customer can withdraw DPDP consent and unlink themselves cleanly
+    const unlinkBatch = writeBatch(custDb);
+    unlinkBatch.update(doc(custDb, 'stores', 'store1', 'customers', 'c1'), {
+      linkedUserId: null,
+      consentAccepted: false,
+      consentAt: null,
+      updatedAt: serverTimestamp(),
+    });
+    unlinkBatch.delete(doc(custDb, 'users', 'cust1', 'linked_stores', 'store1_c1'));
+    await assertSucceeds(unlinkBatch.commit());
   });
 
-  it('blocks deleting transactions or editing historical transaction amounts', async () => {
+  it('blocks deleting transactions, editing amounts, and forging linkedCustomerUid backfill', async () => {
     const sk1Db = testEnv
       .authenticatedContext('sk1', { email: 'sk1@kirana.in', email_verified: true })
       .firestore();
@@ -253,16 +415,26 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
         updatedAt: serverTimestamp(),
       }),
     );
+    await assertFails(
+      updateDoc(doc(sk1Db, 'stores', 'store1', 'transactions', 'tx2'), {
+        linkedCustomerUid: 'cust2',
+        updatedAt: serverTimestamp(),
+      }),
+    );
   });
 
-  it('allows shopkeeper to create customer invite with expiresAt and blocks forged owner invites', async () => {
+  it('validates invite expiry, single-use atomic redemption, and owner matching', async () => {
     const sk1Db = testEnv
       .authenticatedContext('sk1', { email: 'sk1@kirana.in', email_verified: true })
       .firestore();
     const sk2Db = testEnv
       .authenticatedContext('sk2', { email: 'sk2@kirana.in', email_verified: true })
       .firestore();
+    const cust2Db = testEnv
+      .authenticatedContext('cust2', { email: 'cust2@example.com', email_verified: true })
+      .firestore();
 
+    const validExpiry = Timestamp.fromDate(new Date(Date.now() + 7 * 86_400_000));
     await assertSucceeds(
       setDoc(doc(sk1Db, 'customer_invites', 'INV12345'), {
         code: 'INV12345',
@@ -271,10 +443,10 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
         customerId: 'c1',
         customerName: 'Ramesh',
         ownerId: 'sk1',
-        phone: '9876543210',
+        phone: '******3210',
         status: 'open',
         redeemedBy: null,
-        expiresAt: '2026-12-31T23:59:59.000Z',
+        expiresAt: validExpiry,
         consentAccepted: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -289,14 +461,143 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
         customerId: 'c1',
         customerName: 'Ramesh',
         ownerId: 'sk2',
-        phone: '9876543210',
+        phone: '******3210',
         status: 'open',
         redeemedBy: null,
-        expiresAt: '2026-12-31T23:59:59.000Z',
+        expiresAt: validExpiry,
         consentAccepted: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Expired invite redemption fails
+    const expBatch = writeBatch(cust2Db);
+    expBatch.update(doc(cust2Db, 'customer_invites', 'INVEXPIRED'), {
+      status: 'redeemed',
+      redeemedBy: 'cust2',
+      consentAccepted: true,
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(expBatch.commit());
+
+    // Valid open invite atomic redemption succeeds once and fails on reuse
+    const redeemBatch = writeBatch(cust2Db);
+    redeemBatch.update(doc(cust2Db, 'customer_invites', 'INVOPEN123'), {
+      status: 'redeemed',
+      redeemedBy: 'cust2',
+      consentAccepted: true,
+      updatedAt: serverTimestamp(),
+    });
+    redeemBatch.update(doc(cust2Db, 'stores', 'store1', 'customers', 'c2'), {
+      linkedUserId: 'cust2',
+      consentAccepted: true,
+      consentAt: new Date().toISOString(),
+      updatedAt: serverTimestamp(),
+    });
+    redeemBatch.set(doc(cust2Db, 'users', 'cust2', 'linked_stores', 'store1_c2'), {
+      id: 'store1_c2',
+      userId: 'cust2',
+      storeId: 'store1',
+      storeName: 'Store One',
+      customerId: 'c2',
+      inviteCode: 'INVOPEN123',
+      createdAt: serverTimestamp(),
+    });
+    await assertSucceeds(redeemBatch.commit());
+
+    const reuseBatch = writeBatch(cust2Db);
+    reuseBatch.update(doc(cust2Db, 'customer_invites', 'INVOPEN123'), {
+      status: 'redeemed',
+      redeemedBy: 'cust2',
+      consentAccepted: true,
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(reuseBatch.commit());
+  });
+
+  it('fuzzes rules for unexpected paths, types, extra fields, and numerical/list bounds', async () => {
+    const sk1Db = testEnv
+      .authenticatedContext('sk1', { email: 'sk1@kirana.in', email_verified: true })
+      .firestore();
+
+    // Unknown root collection denied by default
+    await assertFails(setDoc(doc(sk1Db, 'secrets', 'doc1'), { foo: 'bar' }));
+
+    // Unexpected extra field on store denied
+    await assertFails(
+      setDoc(doc(sk1Db, 'stores', 'store-extra'), {
+        id: 'store-extra',
+        storeId: 'store-extra',
+        ownerId: 'sk1',
+        name: 'Bad Store',
+        address: '',
+        phone: '',
+        defaultLanguage: 'hi',
+        archived: false,
+        isAdmin: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Valid update with up to 10 string aliases succeeds cleanly
+    await assertSucceeds(
+      updateDoc(doc(sk1Db, 'stores', 'store1', 'customers', 'c1'), {
+        aliases: ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9', 'शर्मा'],
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Over-limit aliases (>10) & non-string alias denied
+    await assertFails(
+      updateDoc(doc(sk1Db, 'stores', 'store1', 'customers', 'c1'), {
+        aliases: ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9', 'a10', 'a11'],
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(sk1Db, 'stores', 'store1', 'customers', 'c1'), {
+        aliases: ['valid', 12345],
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Unbounded monetary amount or wrong type denied
+    await assertFails(
+      setDoc(doc(sk1Db, 'stores', 'store1', 'transactions', 'tx-huge'), {
+        id: 'tx-huge',
+        storeId: 'store1',
+        ownerId: 'sk1',
+        customerId: 'c1',
+        type: 'credit',
+        amount: 99_999_999,
+        timestamp: '2026-06-15T10:00:00.000Z',
+        mode: 'other',
+        description: 'Huge',
+        status: 'active',
+        isReversal: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      setDoc(doc(sk1Db, 'stores', 'store1', 'transactions', 'tx-str'), {
+        id: 'tx-str',
+        storeId: 'store1',
+        ownerId: 'sk1',
+        customerId: 'c1',
+        type: 'credit',
+        amount: '500',
+        timestamp: '2026-06-15T10:00:00.000Z',
+        mode: 'other',
+        description: 'Wrong type',
+        status: 'active',
+        isReversal: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       }),
     );
   });
 });
+

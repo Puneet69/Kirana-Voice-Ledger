@@ -2,12 +2,15 @@ import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import {
+  clearIndexedDbPersistence,
   doc,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
   persistentSingleTabManager,
+  terminate,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -18,10 +21,13 @@ const app: FirebaseApp = getApps().some((a) => a.name === '[DEFAULT]')
   ? getApp()
   : initializeApp(firebaseConfig);
 
-if (typeof window !== 'undefined' && firebaseConfig.recaptchaSiteKey) {
+const appCheckSiteKey =
+  (import.meta.env.VITE_RECAPTCHA_SITE_KEY as string | undefined) || firebaseConfig.recaptchaSiteKey;
+
+if (typeof window !== 'undefined' && appCheckSiteKey) {
   try {
     initializeAppCheck(app, {
-      provider: new ReCaptchaV3Provider(firebaseConfig.recaptchaSiteKey),
+      provider: new ReCaptchaV3Provider(appCheckSiteKey),
       isTokenAutoRefreshEnabled: true,
     });
   } catch {
@@ -30,13 +36,16 @@ if (typeof window !== 'undefined' && firebaseConfig.recaptchaSiteKey) {
 }
 
 function createFirestoreInstance(firebaseApp: FirebaseApp): Firestore {
+  const hasIndexedDb = typeof indexedDB !== 'undefined';
   try {
     return initializeFirestore(
       firebaseApp,
       {
-        localCache: persistentLocalCache({
-          tabManager: persistentSingleTabManager({ forceOwnership: true }),
-        }),
+        localCache: hasIndexedDb
+          ? persistentLocalCache({
+              tabManager: persistentSingleTabManager({ forceOwnership: true }),
+            })
+          : memoryLocalCache(),
       },
       firebaseConfig.firestoreDatabaseId,
     );
@@ -45,7 +54,7 @@ function createFirestoreInstance(firebaseApp: FirebaseApp): Firestore {
   }
 }
 
-export const db: Firestore = createFirestoreInstance(app);
+export let db: Firestore = createFirestoreInstance(app);
 export const auth: Auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 
@@ -70,14 +79,8 @@ export interface FirestoreErrorInfo {
   path: string | null;
   authInfo: {
     userId?: string | null;
-    email?: string | null;
     emailVerified?: boolean | null;
     isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: Array<{
-      providerId?: string | null;
-      email?: string | null;
-    }>;
   };
 }
 
@@ -86,46 +89,28 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null,
 ): never {
-  const errInfo: FirestoreErrorInfo = {
+  // Never embed raw email addresses or provider PII inside thrown Errors or console logs
+  const safeErrInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
     operationType,
     path,
-  };
-  // Sanitize console output to prevent PII (email) leaks in client console logs
-  const safeLogInfo = {
-    error: errInfo.error,
-    operationType: errInfo.operationType,
-    path: errInfo.path,
     authInfo: {
-      userId: errInfo.authInfo.userId,
-      emailVerified: errInfo.authInfo.emailVerified,
-      isAnonymous: errInfo.authInfo.isAnonymous,
+      userId: auth.currentUser?.uid ?? null,
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+      isAnonymous: auth.currentUser?.isAnonymous ?? null,
     },
   };
-  console.error('Firestore Error: ', JSON.stringify(safeLogInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error('Firestore Error: ', JSON.stringify(safeErrInfo));
+  throw new Error(JSON.stringify(safeErrInfo));
 }
 
-export async function clearLocalUserCaches(): Promise<void> {
+export async function clearLocalUserCaches(options?: { purgeIndexedDb?: boolean }): Promise<void> {
   if (typeof window === 'undefined') return;
   try {
     const keysToRemove: string[] = [];
     for (let i = 0; i < window.localStorage.length; i++) {
       const key = window.localStorage.key(i);
       if (key && key.startsWith('kvl_')) {
-        // Keep only generic language preference, clear all ledger, customer, store, and session keys
         if (key !== 'kvl_language_pref') {
           keysToRemove.push(key);
         }
@@ -135,7 +120,33 @@ export async function clearLocalUserCaches(): Promise<void> {
       window.localStorage.removeItem(k);
     }
   } catch {
-    // ignore
+    // ignore localStorage errors
+  }
+
+  // Clear browser Service Worker caches so shared-device sessions cannot read prior responses
+  if (typeof caches !== 'undefined') {
+    try {
+      const cacheNames = await caches.keys();
+      await Promise.all(
+        cacheNames
+          .filter((name) => !name.includes('google-fonts') && !name.includes('gstatic-fonts'))
+          .map((name) => caches.delete(name)),
+      );
+    } catch {
+      // ignore Cache API errors
+    }
+  }
+
+  // Terminate and wipe Firestore IndexedDB persistence when logging out on shared devices
+  if (options?.purgeIndexedDb && typeof indexedDB !== 'undefined') {
+    try {
+      await terminate(db);
+      await clearIndexedDbPersistence(db);
+      // Recreate clean Firestore instance so subsequent logins in the same tab work without reload
+      db = createFirestoreInstance(app);
+    } catch {
+      // ignore if persistence wasn't active (e.g., jsdom tests)
+    }
   }
 }
 
