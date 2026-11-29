@@ -84,7 +84,7 @@ export const VoiceCapturePanel: React.FC<VoiceCapturePanelProps> = ({
           <button
             type="button"
             onClick={() => onMicModeChange('tap')}
-            className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[48px] px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               micMode === 'tap'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -95,7 +95,7 @@ export const VoiceCapturePanel: React.FC<VoiceCapturePanelProps> = ({
           <button
             type="button"
             onClick={() => onMicModeChange('hold')}
-            className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[48px] px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               micMode === 'hold'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -109,7 +109,7 @@ export const VoiceCapturePanel: React.FC<VoiceCapturePanelProps> = ({
           type="button"
           onClick={() => setShowNotice((v) => !v)}
           aria-expanded={showNotice}
-          className="min-h-[44px] inline-flex items-center gap-1.5 px-2.5 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg"
+          className="min-h-[48px] inline-flex items-center gap-1.5 px-3 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg"
         >
           <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>{SUPPORTED_LANGUAGES[language].nativeName} · {language === 'en' ? 'Voice Info' : 'वॉइस जानकारी'}</span>

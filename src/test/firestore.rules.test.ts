@@ -254,4 +254,49 @@ describe.skipIf(!HAS_EMULATOR)('Firestore Security Rules — Emulator Isolation 
       }),
     );
   });
+
+  it('allows shopkeeper to create customer invite with expiresAt and blocks forged owner invites', async () => {
+    const sk1Db = testEnv
+      .authenticatedContext('sk1', { email: 'sk1@kirana.in', email_verified: true })
+      .firestore();
+    const sk2Db = testEnv
+      .authenticatedContext('sk2', { email: 'sk2@kirana.in', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(sk1Db, 'customer_invites', 'INV12345'), {
+        code: 'INV12345',
+        storeId: 'store1',
+        storeName: 'Store One',
+        customerId: 'c1',
+        customerName: 'Ramesh',
+        ownerId: 'sk1',
+        phone: '9876543210',
+        status: 'open',
+        redeemedBy: null,
+        expiresAt: '2026-12-31T23:59:59.000Z',
+        consentAccepted: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    await assertFails(
+      setDoc(doc(sk2Db, 'customer_invites', 'INV99999'), {
+        code: 'INV99999',
+        storeId: 'store1',
+        storeName: 'Store One',
+        customerId: 'c1',
+        customerName: 'Ramesh',
+        ownerId: 'sk2',
+        phone: '9876543210',
+        status: 'open',
+        redeemedBy: null,
+        expiresAt: '2026-12-31T23:59:59.000Z',
+        consentAccepted: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
 });

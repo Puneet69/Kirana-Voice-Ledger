@@ -117,6 +117,7 @@ export interface CustomerInvite {
   status: 'open' | 'redeemed' | 'revoked';
   redeemedBy: string | null;
   consentAccepted: boolean;
+  expiresAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

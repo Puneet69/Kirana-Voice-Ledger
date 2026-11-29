@@ -7,6 +7,7 @@ import { AuthProvider, type AuthContextValue } from '../contexts/AuthContext';
 import { AdminDashboardPage } from '../pages/AdminDashboardPage';
 import { AuthPage } from '../pages/AuthPage';
 import { CustomerDashboardPage } from '../pages/CustomerDashboardPage';
+import { clearLocalUserCaches } from '../lib/firebase';
 import * as firebaseService from '../services/firebaseLedgerService';
 import type { Customer, Store, Transaction, UserProfile } from '../types/ledger';
 
@@ -434,5 +435,19 @@ describe('Role-Based Routing, Multi-Store Switching & Read-Only Customer Isolati
         expect.objectContaining({ roleTab: 'shopkeeper', mode: 'login' }),
       );
     });
+  });
+
+  it('clears user and store localStorage caches on logout to prevent cross-session data leaks', async () => {
+    window.localStorage.setItem('kvl_store_cache_cust_v1_sk-1_store-a', '[{"id":"c1"}]');
+    window.localStorage.setItem('kvl_active_store_sk-1', 'store-a');
+    window.localStorage.setItem('kvl_pending_reg_v1', '{"role":"shopkeeper"}');
+    window.localStorage.setItem('kvl_language_pref', 'en');
+
+    await clearLocalUserCaches();
+
+    expect(window.localStorage.getItem('kvl_store_cache_cust_v1_sk-1_store-a')).toBeNull();
+    expect(window.localStorage.getItem('kvl_active_store_sk-1')).toBeNull();
+    expect(window.localStorage.getItem('kvl_pending_reg_v1')).toBeNull();
+    expect(window.localStorage.getItem('kvl_language_pref')).toBe('en');
   });
 });

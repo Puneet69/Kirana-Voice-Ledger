@@ -185,7 +185,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'code', 'storeId', 'storeName', 'customerId', 'customerName',
-          'ownerId', 'phone', 'status', 'redeemedBy', 'consentAccepted', 'createdAt', 'updatedAt'
+          'ownerId', 'phone', 'status', 'redeemedBy', 'expiresAt', 'consentAccepted', 'createdAt', 'updatedAt'
         ]) &&
         data.code is string && data.code == inviteCode && inviteCode.size() >= 6 && inviteCode.size() <= 32 && isValidId(inviteCode) &&
         data.storeId is string && isValidId(data.storeId) &&
@@ -196,6 +196,7 @@ service cloud.firestore {
         data.phone is string && data.phone.size() <= 20 &&
         data.status in ['open', 'redeemed', 'revoked'] &&
         (!('redeemedBy' in data) || data.redeemedBy == null || (data.redeemedBy is string && isValidId(data.redeemedBy))) &&
+        (!('expiresAt' in data) || data.expiresAt == null || (data.expiresAt is string && data.expiresAt.size() <= 40)) &&
         data.consentAccepted is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;

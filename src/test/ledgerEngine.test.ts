@@ -181,6 +181,43 @@ describe('Ledger Engine: FIFO Ageing, Reversals, Overpayment, Credit Limit', () 
     expect(dash.todayCredit).toBe(2500);
     expect(dash.todayPayment).toBe(0);
   });
+
+  it('prevents floating-point arithmetic errors on decimal amounts like 0.1 + 0.2', () => {
+    const floatTxs: Transaction[] = [
+      {
+        id: 'f1',
+        customerId: 'c1',
+        type: 'credit',
+        amount: 0.1,
+        timestamp: NOW.toISOString(),
+        createdAt: NOW.toISOString(),
+        mode: 'other',
+        description: 'Candy',
+        promiseDate: null,
+        status: 'active',
+        isReversal: false,
+        reversalOf: null,
+        reversalReason: null,
+      },
+      {
+        id: 'f2',
+        customerId: 'c1',
+        type: 'credit',
+        amount: 0.2,
+        timestamp: NOW.toISOString(),
+        createdAt: NOW.toISOString(),
+        mode: 'other',
+        description: 'Matchbox',
+        promiseDate: null,
+        status: 'active',
+        isReversal: false,
+        reversalOf: null,
+        reversalReason: null,
+      },
+    ];
+    // In raw JS, 0.1 + 0.2 = 0.30000000000000004; computeCustomerBalance must return exactly 0.3
+    expect(computeCustomerBalance('c1', floatTxs)).toBe(0.3);
+  });
 });
 
 describe('Persistence, Duplicate Guard, Backup/Restore, WhatsApp & CSV Safety', () => {

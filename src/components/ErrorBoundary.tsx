@@ -28,28 +28,38 @@ export class ErrorBoundary extends React.Component<
 
   render() {
     if (this.state.hasError) {
+      let displayMessage = this.state.errorMessage;
+      try {
+        const parsed = JSON.parse(this.state.errorMessage);
+        if (parsed && typeof parsed === 'object' && 'error' in parsed) {
+          displayMessage = String(parsed.error || 'Database access error');
+        }
+      } catch {
+        // non-JSON error message
+      }
+
       return (
         <div className="min-h-screen bg-[#F6F5F0] flex items-center justify-center p-6">
           <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
             <div className="flex items-center gap-3 text-rose-700">
               <AlertTriangle className="w-6 h-6 shrink-0" aria-hidden="true" />
               <h1 className="text-lg font-bold text-slate-900">
-                कुछ गड़बड़ हुई · Something went wrong
+                Something went wrong · कुछ गड़बड़ हुई
               </h1>
             </div>
             <p className="text-sm text-slate-600 leading-relaxed">
-              आपका खाता डेटा ब्राउज़र में सुरक्षित है। कृपया ऐप को रीलोड करें।
+              Your ledger data is safely persisted. Please reload the app to recover.
             </p>
             <p className="text-xs text-slate-500 font-mono-num break-words">
-              {this.state.errorMessage}
+              {displayMessage}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-teal-700 text-white font-semibold text-sm flex items-center justify-center gap-2 hover:bg-teal-800 transition-colors"
+              className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-emerald-700 text-white font-semibold text-sm flex items-center justify-center gap-2 hover:bg-emerald-800 transition-colors"
             >
               <RotateCcw className="w-4 h-4" aria-hidden="true" />
-              ऐप रीलोड करें · Reload App
+              Reload App · ऐप रीलोड करें
             </button>
           </div>
         </div>

@@ -14,8 +14,10 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -27,6 +29,7 @@ import {
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  clearLocalUserCaches,
   db,
   getSecondaryAuth,
   googleAuthProvider,
@@ -241,6 +244,7 @@ function mapInvite(id: string, data: Record<string, unknown>): CustomerInvite {
     phone: typeof data.phone === 'string' ? data.phone : '',
     status: (data.status as CustomerInvite['status']) ?? 'open',
     redeemedBy: typeof data.redeemedBy === 'string' ? data.redeemedBy : null,
+    expiresAt: typeof data.expiresAt === 'string' ? data.expiresAt : null,
     consentAccepted: Boolean(data.consentAccepted),
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
@@ -490,6 +494,7 @@ export async function sendAccountPasswordReset(email: string): Promise<void> {
 }
 
 export async function logoutCurrentUser(): Promise<void> {
+  await clearLocalUserCaches();
   await signOut(auth);
 }
 
@@ -632,9 +637,11 @@ export function subscribeUserProfile(
 export function subscribeAllUsers(
   onData: (users: UserProfile[]) => void,
   onError?: (err: Error) => void,
+  maxUsers = 200,
 ): Unsubscribe {
+  const q = query(collection(db, 'users'), limit(maxUsers));
   return onSnapshot(
-    collection(db, 'users'),
+    q,
     (snap) => {
       const list = snap.docs
         .map((d) => mapUserProfile(d.id, d.data() as Record<string, unknown>))
@@ -651,9 +658,11 @@ export function subscribeAllUsers(
 export function subscribeAuditLogs(
   onData: (logs: AdminAuditLog[]) => void,
   onError?: (err: Error) => void,
+  maxLogs = 100,
 ): Unsubscribe {
+  const q = query(collection(db, 'admin_audit_logs'), limit(maxLogs));
   return onSnapshot(
-    collection(db, 'admin_audit_logs'),
+    q,
     (snap) => {
       const list = snap.docs
         .map((d) => mapAuditLog(d.id, d.data() as Record<string, unknown>))
@@ -909,8 +918,13 @@ export function subscribeStoreCustomers(
   ownerId: string,
   onData: (customers: Customer[]) => void,
   onError?: (err: Error) => void,
+  maxCustomers = 500,
 ): Unsubscribe {
-  const q = query(collection(db, 'stores', storeId, 'customers'), where('ownerId', '==', ownerId));
+  const q = query(
+    collection(db, 'stores', storeId, 'customers'),
+    where('ownerId', '==', ownerId),
+    limit(maxCustomers),
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -931,10 +945,12 @@ export function subscribeStoreTransactions(
   ownerId: string,
   onData: (transactions: Transaction[]) => void,
   onError?: (err: Error) => void,
+  maxTransactions = 300,
 ): Unsubscribe {
   const q = query(
     collection(db, 'stores', storeId, 'transactions'),
     where('ownerId', '==', ownerId),
+    limit(maxTransactions),
   );
   return onSnapshot(
     q,
@@ -1168,42 +1184,50 @@ export async function addStoreTransaction(input: {
     reversalReason: null,
   };
 
-  const totals = computeTotalsFromTxs(input.customer.id, [
-    ...input.allStoreTransactions,
-    newTx,
-  ]);
-
-  const batch = writeBatch(db);
   const txRef = doc(db, 'stores', input.storeId, 'transactions', txnId);
   const custRef = doc(db, 'stores', input.storeId, 'customers', input.customer.id);
 
-  batch.set(txRef, {
-    id: txnId,
-    storeId: input.storeId,
-    ownerId: input.ownerId,
-    customerId: input.customer.id,
-    linkedCustomerUid: input.customer.linkedUserId ?? null,
-    type: input.type,
-    amount: cleanAmount,
-    timestamp: cleanTimestamp,
-    mode: input.mode,
-    description: newTx.description,
-    promiseDate: newTx.promiseDate,
-    status: 'active',
-    isReversal: false,
-    reversalOf: null,
-    reversalReason: null,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
-  batch.update(custRef, {
-    ...totals,
-    updatedAt: serverTimestamp(),
-  });
-
   try {
-    await batch.commit();
+    await runTransaction(db, async (txn) => {
+      const custSnap = await txn.get(custRef);
+      const currentCust = custSnap.exists()
+        ? (custSnap.data() as Customer)
+        : input.customer;
+
+      const currentCredit = typeof currentCust.cachedTotalCredit === 'number' ? currentCust.cachedTotalCredit : 0;
+      const currentPayment = typeof currentCust.cachedTotalPayment === 'number' ? currentCust.cachedTotalPayment : 0;
+
+      const newCredit = Math.round((currentCredit + (input.type === 'credit' ? cleanAmount : 0)) * 100) / 100;
+      const newPayment = Math.round((currentPayment + (input.type === 'payment' ? cleanAmount : 0)) * 100) / 100;
+      const newBalance = Math.round((newCredit - newPayment) * 100) / 100;
+
+      txn.set(txRef, {
+        id: txnId,
+        storeId: input.storeId,
+        ownerId: input.ownerId,
+        customerId: input.customer.id,
+        linkedCustomerUid: currentCust.linkedUserId ?? input.customer.linkedUserId ?? null,
+        type: input.type,
+        amount: cleanAmount,
+        timestamp: cleanTimestamp,
+        mode: input.mode,
+        description: newTx.description,
+        promiseDate: newTx.promiseDate,
+        status: 'active',
+        isReversal: false,
+        reversalOf: null,
+        reversalReason: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      txn.update(custRef, {
+        cachedBalance: newBalance,
+        cachedTotalCredit: newCredit,
+        cachedTotalPayment: newPayment,
+        updatedAt: serverTimestamp(),
+      });
+    });
   } catch (error) {
     handleFirestoreError(
       error,
@@ -1258,49 +1282,69 @@ export async function reverseStoreTransaction(input: {
     reversalReason: cleanReason,
   };
 
-  const nextTxs = input.allStoreTransactions.map((t) =>
-    t.id === targetTx.id ? { ...t, status: 'reversed' as const } : t,
-  );
-  nextTxs.push(reversalTx);
-  const totals = computeTotalsFromTxs(targetTx.customerId, nextTxs);
-
-  const batch = writeBatch(db);
   const targetRef = doc(db, 'stores', input.storeId, 'transactions', targetTx.id);
   const revRef = doc(db, 'stores', input.storeId, 'transactions', revId);
   const custRef = doc(db, 'stores', input.storeId, 'customers', targetTx.customerId);
 
-  batch.update(targetRef, {
-    status: 'reversed',
-    updatedAt: serverTimestamp(),
-  });
-
-  batch.set(revRef, {
-    id: revId,
-    storeId: input.storeId,
-    ownerId: input.ownerId,
-    customerId: targetTx.customerId,
-    linkedCustomerUid: reversalTx.linkedCustomerUid,
-    type: reversalTx.type,
-    amount: reversalTx.amount,
-    timestamp: reversalTx.timestamp,
-    mode: reversalTx.mode,
-    description: reversalTx.description,
-    promiseDate: null,
-    status: 'active',
-    isReversal: true,
-    reversalOf: targetTx.id,
-    reversalReason: cleanReason,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
-  batch.update(custRef, {
-    ...totals,
-    updatedAt: serverTimestamp(),
-  });
-
   try {
-    await batch.commit();
+    await runTransaction(db, async (txn) => {
+      const targetSnap = await txn.get(targetRef);
+      if (!targetSnap.exists()) {
+        throw new Error('Target transaction not found.');
+      }
+      const liveTarget = targetSnap.data() as Transaction;
+      if (liveTarget.status === 'reversed') {
+        throw new Error('Transaction is already reversed.');
+      }
+
+      const custSnap = await txn.get(custRef);
+      const currentCust = custSnap.exists() ? (custSnap.data() as Customer) : input.customer;
+
+      const currentCredit = typeof currentCust?.cachedTotalCredit === 'number' ? currentCust.cachedTotalCredit : 0;
+      const currentPayment = typeof currentCust?.cachedTotalPayment === 'number' ? currentCust.cachedTotalPayment : 0;
+
+      const newCredit = Math.round(
+        Math.max(0, currentCredit - (liveTarget.type === 'credit' ? liveTarget.amount : 0)) * 100,
+      ) / 100;
+      const newPayment = Math.round(
+        Math.max(0, currentPayment - (liveTarget.type === 'payment' ? liveTarget.amount : 0)) * 100,
+      ) / 100;
+      const newBalance = Math.round((newCredit - newPayment) * 100) / 100;
+
+      txn.update(targetRef, {
+        status: 'reversed',
+        updatedAt: serverTimestamp(),
+      });
+
+      txn.set(revRef, {
+        id: revId,
+        storeId: input.storeId,
+        ownerId: input.ownerId,
+        customerId: targetTx.customerId,
+        linkedCustomerUid: reversalTx.linkedCustomerUid,
+        type: reversalTx.type,
+        amount: reversalTx.amount,
+        timestamp: reversalTx.timestamp,
+        mode: reversalTx.mode,
+        description: reversalTx.description,
+        promiseDate: null,
+        status: 'active',
+        isReversal: true,
+        reversalOf: targetTx.id,
+        reversalReason: cleanReason,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (custSnap.exists()) {
+        txn.update(custRef, {
+          cachedBalance: newBalance,
+          cachedTotalCredit: newCredit,
+          cachedTotalPayment: newPayment,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
   } catch (error) {
     handleFirestoreError(
       error,
@@ -1325,6 +1369,8 @@ export async function generateCustomerInvite(input: {
   const inviteRef = doc(db, 'customer_invites', code);
   const custRef = doc(db, 'stores', input.store.id, 'customers', input.customer.id);
 
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
   const batch = writeBatch(db);
   batch.set(inviteRef, {
     code,
@@ -1336,6 +1382,7 @@ export async function generateCustomerInvite(input: {
     phone: input.customer.phone.slice(0, 20),
     status: 'open',
     redeemedBy: null,
+    expiresAt,
     consentAccepted: false,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -1363,6 +1410,7 @@ export async function generateCustomerInvite(input: {
     phone: input.customer.phone,
     status: 'open',
     redeemedBy: null,
+    expiresAt,
     consentAccepted: false,
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -1415,6 +1463,9 @@ export async function redeemCustomerInvite(
   }
   if (invite.status !== 'open') {
     throw new Error('This invite code has already been used or revoked.');
+  }
+  if (invite.expiresAt && new Date(invite.expiresAt).getTime() < Date.now()) {
+    throw new Error('This invite code has expired. Please ask your shopkeeper for a new code.');
   }
 
   const linkId = `${invite.storeId}_${invite.customerId}`.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -1558,6 +1609,7 @@ export function subscribeLinkedCustomerRecordAndTxs(
   const txQuery = query(
     collection(db, 'stores', link.storeId, 'transactions'),
     where('linkedCustomerUid', '==', customerUid),
+    limit(300),
   );
   const unsubTx = onSnapshot(
     txQuery,
@@ -1724,10 +1776,18 @@ export async function fetchAllOwnedStoresSummary(
   for (const store of stores.filter((s) => !s.archived)) {
     try {
       const custSnap = await getDocs(
-        query(collection(db, 'stores', store.id, 'customers'), where('ownerId', '==', ownerId)),
+        query(
+          collection(db, 'stores', store.id, 'customers'),
+          where('ownerId', '==', ownerId),
+          limit(500),
+        ),
       );
       const txSnap = await getDocs(
-        query(collection(db, 'stores', store.id, 'transactions'), where('ownerId', '==', ownerId)),
+        query(
+          collection(db, 'stores', store.id, 'transactions'),
+          where('ownerId', '==', ownerId),
+          limit(500),
+        ),
       );
       const customers = custSnap.docs.map((d) =>
         mapCustomer(d.id, d.data() as Record<string, unknown>),
