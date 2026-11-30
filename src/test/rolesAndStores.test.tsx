@@ -450,4 +450,172 @@ describe('Role-Based Routing, Multi-Store Switching & Read-Only Customer Isolati
     expect(window.localStorage.getItem('kvl_pending_reg_v1')).toBeNull();
     expect(window.localStorage.getItem('kvl_language_pref')).toBe('en');
   });
+
+  it('verifies all 3 AuthPage login panels (Shopkeeper, Customer, Admin), Google Sign-In, Invite registration, and Password Reset', async () => {
+    const user = userEvent.setup();
+    const signInSpy = vi
+      .spyOn(firebaseService, 'signInWithEmail')
+      .mockResolvedValue({ uid: 'u-email' } as unknown as User);
+    const regShopSpy = vi
+      .spyOn(firebaseService, 'signUpShopkeeper')
+      .mockResolvedValue({ uid: 'u-sk-new' } as unknown as User);
+    const regCustSpy = vi
+      .spyOn(firebaseService, 'signUpCustomerWithInvite')
+      .mockResolvedValue({ uid: 'u-cust-new' } as unknown as User);
+    const googleSpy = vi
+      .spyOn(firebaseService, 'signInWithGoogleRole')
+      .mockResolvedValue({ uid: 'u-google' } as unknown as User);
+    const resetSpy = vi
+      .spyOn(firebaseService, 'sendAccountPasswordReset')
+      .mockResolvedValue(undefined);
+
+    render(<AuthPage language="en" onToggleLanguage={() => undefined} />);
+
+    // 1. Shopkeeper Sign In + Register Store
+    await user.click(screen.getByRole('button', { name: /Register Store/i }));
+    await user.type(screen.getByLabelText(/Full Name/i), 'Gupta Kirana');
+    await user.type(screen.getByLabelText(/Email Address/i), 'gupta@kirana.in');
+    await user.type(screen.getByLabelText(/Password/i), 'Pass1234');
+    await user.click(screen.getByRole('button', { name: /Create Account/i }));
+    await waitFor(() => {
+      expect(regShopSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'gupta@kirana.in',
+          displayName: 'Gupta Kirana',
+        }),
+      );
+      expect(screen.getByRole('status')).toHaveTextContent(/Verification email sent/i);
+    });
+
+    // 2. Customer Panel: Sign In + Join with Invite Code (Email & Google)
+    await user.click(screen.getByRole('tab', { name: /Customer/i }));
+    await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
+    await user.clear(screen.getByLabelText(/Email Address/i));
+    await user.type(screen.getByLabelText(/Email Address/i), 'ramesh@example.com');
+    await user.clear(screen.getByLabelText(/Password/i));
+    await user.type(screen.getByLabelText(/Password/i), 'Pass1234');
+    const custSignInBtns = screen.getAllByRole('button', { name: /^Sign In$/i });
+    await user.click(custSignInBtns[custSignInBtns.length - 1]);
+    await waitFor(() => {
+      expect(signInSpy).toHaveBeenCalledWith('ramesh@example.com', 'Pass1234', 'customer');
+    });
+
+    await user.click(screen.getByRole('button', { name: /Continue with Google/i }));
+    await waitFor(() => {
+      expect(googleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ roleTab: 'customer', mode: 'login' }),
+      );
+    });
+
+    // Customer Register with Invite Code & DPDP consent
+    await user.click(screen.getByRole('button', { name: /Join with Invite Code/i }));
+    await user.click(screen.getByRole('button', { name: /Join with Google & Invite Code/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/invite code/i);
+
+    await user.clear(screen.getByLabelText(/Full Name/i));
+    await user.type(screen.getByLabelText(/Full Name/i), 'Ramesh Customer');
+    await user.type(screen.getByLabelText(/Shopkeeper Invite Code/i), 'SHAR-7K2P9Q');
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: /Join with Google & Invite Code/i }));
+    await waitFor(() => {
+      expect(googleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          roleTab: 'customer',
+          mode: 'register',
+          inviteCode: 'SHAR-7K2P9Q',
+          consentAccepted: true,
+        }),
+      );
+    });
+
+    await user.click(screen.getByRole('button', { name: /Create Account/i }));
+    await waitFor(() => {
+      expect(regCustSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inviteCode: 'SHAR-7K2P9Q',
+          consentAccepted: true,
+        }),
+      );
+    });
+
+    // 3. Admin Panel: no Register Store button, supports Email & Google Sign-In
+    await user.click(screen.getByRole('tab', { name: /Admin/i }));
+    expect(screen.queryByRole('button', { name: /Register Store|Join with Invite Code/i })).toBeNull();
+    expect(screen.getByText(/Admin Panel manages shopkeeper onboarding/i)).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText(/Email Address/i));
+    await user.type(screen.getByLabelText(/Email Address/i), 'puneetgupta11459282@gmail.com');
+    await user.clear(screen.getByLabelText(/Password/i));
+    await user.type(screen.getByLabelText(/Password/i), 'AdminPass99');
+    await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
+    await waitFor(() => {
+      expect(signInSpy).toHaveBeenCalledWith('puneetgupta11459282@gmail.com', 'AdminPass99', 'admin');
+    });
+
+    await user.click(screen.getByRole('button', { name: /Continue with Google/i }));
+    await waitFor(() => {
+      expect(googleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ roleTab: 'admin', mode: 'login' }),
+      );
+    });
+
+    // 4. Forgot password reset flow
+    await user.click(screen.getByRole('button', { name: /Forgot password/i }));
+    await user.click(screen.getByRole('button', { name: /Send Reset Email/i }));
+    await waitFor(() => {
+      expect(resetSpy).toHaveBeenCalledWith('puneetgupta11459282@gmail.com');
+      expect(screen.getByRole('status')).toHaveTextContent(/password reset link/i);
+    });
+  });
+
+  it('handles email verification gate, retry profile gate, and sign out actions cleanly', async () => {
+    const user = userEvent.setup();
+    const refreshSpy = vi.fn().mockResolvedValue(false);
+    const resendSpy = vi.fn().mockResolvedValue(undefined);
+    const signOutSpy = vi.fn().mockResolvedValue(undefined);
+
+    const { rerender } = render(
+      <AuthPage
+        language="en"
+        onToggleLanguage={() => undefined}
+        needsEmailVerification
+        pendingEmail="shop@kirana.in"
+        onRefreshVerification={refreshSpy}
+        onResendVerification={resendSpy}
+        onSignOut={signOutSpy}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /I've Verified — Continue/i }));
+    await waitFor(() => {
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/Email not verified yet/i)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Resend Verification Email/i }));
+    await waitFor(() => {
+      expect(resendSpy).toHaveBeenCalledTimes(1);
+    });
+
+    const retrySpy = vi.fn().mockResolvedValue(undefined);
+    rerender(
+      <AuthPage
+        language="en"
+        onToggleLanguage={() => undefined}
+        signedInEmail="user@kirana.in"
+        authError="Invite code not found."
+        onRetryProfile={retrySpy}
+        onSignOut={signOutSpy}
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Invite code not found.');
+    await user.click(screen.getByRole('button', { name: /Retry Loading Profile/i }));
+    await waitFor(() => {
+      expect(retrySpy).toHaveBeenCalledTimes(1);
+    });
+    await user.click(screen.getByRole('button', { name: /Sign Out/i }));
+    expect(signOutSpy).toHaveBeenCalledTimes(1);
+  });
 });
+

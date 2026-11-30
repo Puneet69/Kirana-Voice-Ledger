@@ -250,6 +250,7 @@ export interface CustomerMetrics {
   latestPromiseDate: string | null;
   creditLimitExceeded: boolean;
   transactionCount: number;
+  ageingComplete?: boolean;
 }
 
 export interface DashboardMetrics {
@@ -262,6 +263,7 @@ export interface DashboardMetrics {
   total90Plus: number;
   topOverdue: CustomerMetrics[];
   latestTransactions: Transaction[];
+  ageingComplete?: boolean;
 }
 
 export interface PeriodicReport {

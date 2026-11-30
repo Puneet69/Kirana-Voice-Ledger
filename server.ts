@@ -148,12 +148,12 @@ async function createServer() {
   app.use((req, res, next) => {
     const csp = [
       "default-src 'self'",
-      "script-src 'self'",
+      "script-src 'self' https://apis.google.com https://www.gstatic.com https://www.google.com https://accounts.google.com https://*.firebaseapp.com",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com",
       "img-src 'self' data: https:",
-      "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com wss:",
-      "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+      "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://apis.google.com https://accounts.google.com https://www.google.com wss:",
+      "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.google.com https://apis.google.com",
       "frame-ancestors 'none'",
       "object-src 'none'",
       "base-uri 'self'",

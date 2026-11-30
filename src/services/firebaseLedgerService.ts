@@ -302,7 +302,7 @@ function mapStoreLink(id: string, data: Record<string, unknown>): CustomerStoreL
 const PENDING_REG_KEY = 'kvl_pending_reg_v1';
 
 interface PendingRegistration {
-  role: 'shopkeeper' | 'customer';
+  role: 'shopkeeper' | 'customer' | 'admin';
   displayName: string;
   phone: string;
   inviteCode?: string;
@@ -390,6 +390,16 @@ export function formatFirebaseAuthError(error: unknown, isEn = true): string {
       ? 'Popup was blocked by the browser. Please allow popups and try again.'
       : 'ब्राउज़र ने पॉपअप रोक दिया है। कृपया पॉपअप की अनुमति देकर दोबारा प्रयास करें।';
   }
+  if (hay.includes('auth/account-exists-with-different-credential')) {
+    return isEn
+      ? 'An account already exists with this email using a different sign-in method. Sign in with Email/Password first, or reset your password.'
+      : 'इस ईमेल से पहले से एक खाता दूसरे लॉगिन तरीके से बना है। कृपया ईमेल/पासवर्ड से लॉगिन करें।';
+  }
+  if (hay.includes('auth/internal-error')) {
+    return isEn
+      ? 'Firebase Auth internal error. Please ensure Google Sign-In is enabled in Firebase Console (Authentication → Sign-in method → Google) and your current app domain is added under Authorized domains.'
+      : 'Firebase Auth आंतरिक त्रुटि। कृपया सुनिश्चित करें कि Firebase Console में Google Sign-In चालू है और आपका डोमेन Authorized domains में जुड़ा है।';
+  }
   if (hay.includes('auth/unauthorized-domain')) {
     return isEn
       ? 'This domain is not authorized in Firebase Auth settings yet. Add it under Authentication → Settings → Authorized domains.'
@@ -404,16 +414,32 @@ export function formatFirebaseAuthError(error: unknown, isEn = true): string {
   return msg || (isEn ? 'Authentication failed.' : 'लॉगिन असफल रहा।');
 }
 
-export async function signInWithEmail(email: string, password: string): Promise<User> {
+export async function signInWithEmail(
+  email: string,
+  password: string,
+  roleTab?: 'shopkeeper' | 'customer' | 'admin',
+): Promise<User> {
   const rate = getLoginRateLimitStatus();
   if (rate.blocked) {
     throw new Error(`Too many login attempts. Please wait ${rate.remainingSeconds}s and try again.`);
+  }
+  let wroteHint = false;
+  if (roleTab && !getPendingRegistration()) {
+    savePendingRegistration({
+      role: roleTab,
+      displayName: '',
+      phone: '',
+    });
+    wroteHint = true;
   }
   try {
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
     resetLoginRateLimit();
     return cred.user;
   } catch (error) {
+    if (wroteHint) {
+      clearPendingRegistration();
+    }
     recordLoginFailure();
     throw error;
   }
@@ -431,7 +457,12 @@ export async function signInWithGoogleRole(options?: {
   let savedPending = false;
 
   if (roleTab === 'admin') {
-    clearPendingRegistration();
+    savePendingRegistration({
+      role: 'admin',
+      displayName: '',
+      phone: '',
+    });
+    savedPending = true;
   } else if (roleTab === 'customer') {
     const cleanCode = (options?.inviteCode ?? '').trim().toUpperCase();
     if (options?.mode === 'register') {
@@ -478,15 +509,20 @@ export async function signUpShopkeeper(input: {
   phone?: string;
 }): Promise<User> {
   validatePasswordStrength(input.password);
-  const cred = await createUserWithEmailAndPassword(auth, input.email.trim(), input.password);
-  await updateProfile(cred.user, { displayName: input.displayName.trim() });
   savePendingRegistration({
     role: 'shopkeeper',
     displayName: input.displayName.trim(),
     phone: (input.phone ?? '').trim(),
   });
-  await sendEmailVerification(cred.user);
-  return cred.user;
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, input.email.trim(), input.password);
+    await updateProfile(cred.user, { displayName: input.displayName.trim() });
+    await sendEmailVerification(cred.user);
+    return cred.user;
+  } catch (error) {
+    clearPendingRegistration();
+    throw error;
+  }
 }
 
 export async function signUpCustomerWithInvite(input: {
@@ -506,8 +542,6 @@ export async function signUpCustomerWithInvite(input: {
   }
   validatePasswordStrength(input.password);
 
-  const cred = await createUserWithEmailAndPassword(auth, input.email.trim(), input.password);
-  await updateProfile(cred.user, { displayName: input.displayName.trim() });
   savePendingRegistration({
     role: 'customer',
     displayName: input.displayName.trim(),
@@ -515,8 +549,15 @@ export async function signUpCustomerWithInvite(input: {
     inviteCode: cleanCode,
     consentAccepted: true,
   });
-  await sendEmailVerification(cred.user);
-  return cred.user;
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, input.email.trim(), input.password);
+    await updateProfile(cred.user, { displayName: input.displayName.trim() });
+    await sendEmailVerification(cred.user);
+    return cred.user;
+  } catch (error) {
+    clearPendingRegistration();
+    throw error;
+  }
 }
 
 export async function resendVerificationEmail(user: User): Promise<void> {
@@ -606,15 +647,26 @@ export async function ensureVerifiedUserProfile(
       } finally {
         clearPendingRegistration();
       }
+    } else {
+      clearPendingRegistration();
     }
     return profile;
   }
 
   const email = (user.email ?? '').trim();
   const isBootstrappedAdmin = email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+  if (pending?.role === 'admin' && !isBootstrappedAdmin) {
+    clearPendingRegistration();
+    await signOut(auth);
+    throw new Error(
+      'This Google/email account is not authorized for Admin access. Please sign in under the Shopkeeper or Customer tab.',
+    );
+  }
   const role: UserProfile['role'] = isBootstrappedAdmin
     ? 'admin'
-    : pending?.role ?? fallbackRole;
+    : pending?.role === 'customer'
+      ? 'customer'
+      : fallbackRole;
   const status: UserProfile['status'] =
     role === 'admin' || role === 'customer' ? 'active' : 'pending';
 

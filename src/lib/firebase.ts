@@ -57,6 +57,7 @@ function createFirestoreInstance(firebaseApp: FirebaseApp): Firestore {
 export let db: Firestore = createFirestoreInstance(app);
 export const auth: Auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
+googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
 export function getSecondaryAuth(): Auth {
   const existing = getApps().find((a) => a.name === 'admin-provisioner');

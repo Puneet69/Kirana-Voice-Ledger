@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -65,6 +65,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [localError, setLocalError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    setLocalError(null);
+    if (signedInEmail || accountStatusGate) {
+      setStatusMsg(null);
+    }
+  }, [needsEmailVerification, signedInEmail, accountStatusGate]);
+
   const isEn = language === 'en';
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -96,7 +103,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         );
         setMode('login');
       } else if (mode === 'login') {
-        await signInWithEmail(email, password);
+        await signInWithEmail(email, password, roleTab);
       } else if (roleTab === 'shopkeeper') {
         if (!displayName.trim()) {
           throw new Error(isEn ? 'Shopkeeper name is required.' : 'दुकानदार का नाम लिखें।');
@@ -206,7 +213,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           </div>
 
           {(localError || authError) && (
-            <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs text-rose-900">
+            <div role="alert" className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs text-rose-900">
               {localError || authError}
             </div>
           )}
@@ -706,7 +713,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={() => setMode('login')}
+                onClick={() => {
+                  setMode('login');
+                  setLocalError(null);
+                  setStatusMsg(null);
+                }}
                 className="text-teal-800 font-semibold hover:underline"
               >
                 {isEn ? 'Back to Sign In' : 'लॉगिन पर वापस जाएँ'}

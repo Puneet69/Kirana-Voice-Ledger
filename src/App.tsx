@@ -140,7 +140,7 @@ export const ShopkeeperWorkspace: React.FC<ShopkeeperWorkspaceProps> = ({
   const [whatsAppMetrics, setWhatsAppMetrics] = useState<CustomerMetrics | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const voice = useVoiceCapture(customers, language, settings.enableLlmFallback);
+  const voice = useVoiceCapture(customers, language);
 
   const dashboardMetrics = useMemo(
     () => computeDashboardMetrics(customers, transactions),
@@ -621,7 +621,7 @@ export function KiranaLedgerApp() {
   const [toast, setToast] = useState<string | null>(null);
   const [liveModalOpen, setLiveModalOpen] = useState(false);
 
-  const voice = useVoiceCapture(customers, language, settings.enableLlmFallback);
+  const voice = useVoiceCapture(customers, language);
 
   const dashboardMetrics = useMemo(
     () => computeDashboardMetrics(customers, transactions),
